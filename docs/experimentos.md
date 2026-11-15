@@ -35,6 +35,7 @@ probabilidades 1X2 juntas.
 |---|---|---|---|---|---|---|---|---|
 | 0 | Código original, datos originales | 8.228 | 0.1973 | — | 0.9725 | 0.0113 | sustituida | A la base le faltaban 282 partidos (90 de Premier) que la ingesta descartaba en silencio |
 | 1 | **Línea base**: mismo modelo, datos corregidos | 8.318 | 0.1974 | referencia | 0.9734 | 0.0112 | referencia | Mismo código de modelo; solo cambian los datos. Los 90 partidos de más son de 2003/04 y 2004/05 |
+| 2 | Regularización separada: fuerza (ataque + defensa) con 0.5 y estilo (ataque − defensa) con 16 | 8.318 | 0.1972 | −0.00023 [−0.00045, −0.00001] | 0.9724 | 0.0078 | **aceptado**, aún no es el valor por defecto | Mejora real pero mínima: el límite superior del intervalo roza el cero. Los valores se eligieron en este mismo desarrollo (ver abajo). El ECE de 1X2 baja de 0.0112 a 0.0078 y el de +2.5 goles de 0.029 a 0.015 |
 
 ## Línea base en detalle (fila 1)
 
@@ -103,3 +104,56 @@ Hallazgo que no estaba en la lista: las probabilidades de goles totales están
 sobreconfiadas (ver la tabla de +2.5). Leído junto con la hipótesis 3: el
 modelo encoge demasiado la diferencia de fuerza entre equipos y demasiado poco
 su estilo goleador.
+
+## Experimento 2 — regularización separada de fuerza y estilo
+
+**Idea.** La penalización L2 sobre ataque y defensa por separado equivale a
+penalizar con el mismo peso dos combinaciones: la *fuerza* del equipo
+(ataque + defensa) y su *estilo* (ataque − defensa, cuánto de su juego va al
+ataque frente a la defensa). El backtest sugería que el modelo encoge demasiado
+la fuerza y demasiado poco el estilo, así que se les da pesos distintos:
+`DixonColes(regularizacion=..., regularizacion_estilo=...)`. Con los dos
+iguales es exactamente el modelo base.
+
+**Cómo se eligieron los valores.** Barrido sobre desarrollo con reajuste cada
+28 días (`scripts/barrido.py`), 20 combinaciones. Diferencia de RPS contra el
+modelo base (error estándar entre paréntesis, 0.0001 en las celdas de abajo):
+
+| fuerza \ estilo | 2 | 4 | 8 | 16 | 64 |
+|---|---|---|---|---|---|
+| 0.1 | | | | −0.00022 | −0.00024 |
+| 0.25 | | | | −0.00023 | −0.00025 |
+| 0.5 | −0.00018 | −0.00019 | −0.00021 | **−0.00023** | −0.00026 |
+| 1 | −0.00015 | −0.00016 | −0.00018 | −0.00021 | |
+| 2 (base) | 0 | −0.00001 | −0.00003 | −0.00006 | |
+| 4 | +0.00049 | +0.00047 | +0.00045 | +0.00043 | |
+
+Lecturas: penalizar la fuerza más de lo que está (4) empeora claramente; menos
+(0.5 o menos) mejora; y de ahí para abajo la mejora se aplana en torno a
+−0.00025. En la mejor zona el estilo se penaliza tanto que prácticamente
+desaparece: **la diferencia entre ataque y defensa de cada equipo es, en
+buena parte, ruido**. Se tomó el punto medio de la meseta (0.5, 16) y no el
+mínimo del barrido (0.5, 64) para no quedarse con el extremo.
+
+**Resultado** (reajuste cada 7 días, contra la línea base, 8.318 partidos):
+
+| métrica | base | experimento 2 | diferencia (IC 95%) |
+|---|---|---|---|
+| RPS | 0.19743 | 0.19720 | −0.00023 [−0.00045, −0.00001] |
+| LogLoss | 0.9734 | 0.9724 | −0.00093 [−0.00170, −0.00017] |
+| Brier 1X2 | 0.5789 | 0.5783 | −0.00060 [−0.00109, −0.00011] |
+| Brier +2.5 goles | 0.2477 | 0.2470 | −0.00076 [−0.00120, −0.00032] |
+| Brier ambos marcan | 0.2488 | 0.2484 | −0.00038 [−0.00074, −0.00002] |
+| ECE 1X2 | 0.0112 | 0.0078 | |
+| ECE +2.5 goles | 0.0294 | 0.0149 | |
+| ECE ambos marcan | 0.0111 | 0.0093 | |
+| modelo − mercado, RPS | +0.0032 [+0.0022, +0.0042] | +0.0030 [+0.0020, +0.0040] | |
+| modelo − cierre, RPS | +0.0046 [+0.0030, +0.0062] | +0.0044 [+0.0028, +0.0060] | |
+
+**Decisión: aceptado, con reservas.** Cumple la regla (el intervalo no cruza el
+cero), pero la mejora es de dos milésimas de RPS y el límite superior está a
+−0.00001. Además, los valores se eligieron mirando estas mismas temporadas, así
+que la cifra está algo inflada; la confirmación honesta es el hold-out.
+Lo más claro es la mejora de la calibración de goles totales (+2.5).
+Todavía no es el valor por defecto: los experimentos siguientes se comparan
+contra la misma línea base y la configuración final se fija al terminar.

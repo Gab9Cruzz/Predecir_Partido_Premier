@@ -27,9 +27,12 @@ def _datos_del_objetivo(partidos, xi: float = 0.0018):
     )
 
 
-@pytest.mark.parametrize("rho", [-0.12, 0.0, 0.08])
-def test_gradiente_analitico_coincide_con_diferencias_finitas(partidos_sinteticos, rho):
+@pytest.mark.parametrize("rho, reg_estilo", [(-0.12, None), (0.0, None), (0.08, None),
+                                             (-0.05, 0.7), (-0.05, 9.0)])
+def test_gradiente_analitico_coincide_con_diferencias_finitas(partidos_sinteticos, rho,
+                                                              reg_estilo):
     problema = _datos_del_objetivo(partidos_sinteticos)
+    problema.reg_estilo = reg_estilo
     n, n_ligas = problema.n, problema.n_ligas
     rng = np.random.default_rng(3)
     theta = np.concatenate([
@@ -116,3 +119,21 @@ def test_recuerda_hasta_que_fecha_llegan_sus_datos(partidos_sinteticos):
 def test_con_pocos_partidos_no_ajusta(partidos_sinteticos):
     with pytest.raises(ValueError, match="al menos 30"):
         DixonColes().ajustar(partidos_sinteticos[:10])
+
+
+def test_regularizacion_separada_con_el_mismo_valor_es_el_modelo_base(partidos_sinteticos):
+    base = DixonColes(regularizacion=2.0).ajustar(partidos_sinteticos)
+    igual = DixonColes(regularizacion=2.0, regularizacion_estilo=2.0).ajustar(partidos_sinteticos)
+    np.testing.assert_allclose(igual.ataque, base.ataque, atol=1e-4)
+    np.testing.assert_allclose(igual.defensa, base.defensa, atol=1e-4)
+    assert igual.ventaja_local == pytest.approx(base.ventaja_local, abs=1e-4)
+
+
+def test_penalizar_mas_el_estilo_lo_encoge_sin_tocar_la_fuerza(partidos_sinteticos):
+    suave = DixonColes(regularizacion=0.5, regularizacion_estilo=0.5).ajustar(partidos_sinteticos)
+    duro = DixonColes(regularizacion=0.5, regularizacion_estilo=50.0).ajustar(partidos_sinteticos)
+    estilo = lambda m: np.abs(m.ataque - m.defensa)           # noqa: E731
+    fuerza = lambda m: np.abs(m.ataque + m.defensa)           # noqa: E731
+    assert estilo(duro).mean() < 0.3 * estilo(suave).mean()
+    assert fuerza(duro).mean() > 0.8 * fuerza(suave).mean()
+    assert duro.hiperparametros()["reg_estilo"] == 50.0

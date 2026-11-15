@@ -170,6 +170,10 @@ class _Problema:
     gv: np.ndarray
     peso: np.ndarray         # peso temporal de cada partido
     reg: float               # fuerza del L2 sobre ataque y defensa
+    # Si no es None, el L2 se reparte entre la FUERZA del equipo (ataque +
+    # defensa, penalizada con `reg`) y su ESTILO (ataque - defensa, con este
+    # valor). None = el L2 de siempre sobre ataque y defensa por separado.
+    reg_estilo: float | None = None
 
 
 def _objetivo_y_gradiente(theta: np.ndarray, problema: _Problema) -> tuple[float, np.ndarray]:
@@ -197,7 +201,12 @@ def _objetivo_y_gradiente(theta: np.ndarray, problema: _Problema) -> tuple[float
     tau = np.maximum(tau, 1e-10)
 
     ll = peso * (np.log(tau) - lh + gl * log_lh - la + gv * log_la)
-    objetivo = -ll.sum() + reg * (np.sum(ataque ** 2) + np.sum(defensa ** 2))
+    if problema.reg_estilo is None:
+        objetivo = -ll.sum() + reg * (np.sum(ataque ** 2) + np.sum(defensa ** 2))
+    else:
+        fuerza, estilo = ataque + defensa, ataque - defensa
+        objetivo = (-ll.sum() + 0.5 * reg * np.sum(fuerza ** 2)
+                    + 0.5 * problema.reg_estilo * np.sum(estilo ** 2))
 
     # --- gradiente analitico ---
     # Derivada de tau respecto a lh, la y rho (solo celdas bajas).
@@ -233,8 +242,12 @@ def _objetivo_y_gradiente(theta: np.ndarray, problema: _Problema) -> tuple[float
     grad[2 * n + 1] = -d_rho
     np.add.at(grad, 2 * n + 2 + idx_liga, -(d_lh + d_la))
 
-    grad[:n] += 2 * reg * ataque
-    grad[n:2 * n] += 2 * reg * defensa
+    if problema.reg_estilo is None:
+        grad[:n] += 2 * reg * ataque
+        grad[n:2 * n] += 2 * reg * defensa
+    else:
+        grad[:n] += reg * fuerza + problema.reg_estilo * estilo
+        grad[n:2 * n] += reg * fuerza - problema.reg_estilo * estilo
 
     return float(objetivo), grad
 
@@ -244,9 +257,14 @@ class DixonColes:
 
     def __init__(self, xi: float = XI_POR_DEFECTO,
                  regularizacion: float = REGULARIZACION_POR_DEFECTO,
-                 max_goles: int = MAX_GOLES):
+                 max_goles: int = MAX_GOLES,
+                 regularizacion_estilo: float | None = None):
+        """regularizacion_estilo: si se pasa, `regularizacion` penaliza solo la
+        fuerza del equipo (ataque + defensa) y este valor su estilo (ataque -
+        defensa). Con el mismo valor en los dos equivale al modelo base."""
         self.xi = xi
         self.regularizacion = regularizacion
+        self.regularizacion_estilo = regularizacion_estilo
         self.max_goles = max_goles
 
         self.equipos: list[str] = []
@@ -327,7 +345,7 @@ class DixonColes:
 
         problema = _Problema(n=n, n_ligas=n_ligas, idx_local=idx_local, idx_visit=idx_visit,
                              idx_liga=idx_liga, gl=gl, gv=gv, peso=peso,
-                             reg=self.regularizacion)
+                             reg=self.regularizacion, reg_estilo=self.regularizacion_estilo)
         res = minimize(_objetivo_y_gradiente, theta0, jac=True, args=(problema,),
                        method="L-BFGS-B", bounds=limites,
                        options={"maxiter": 2000, "ftol": 1e-10})
@@ -486,7 +504,10 @@ class DixonColes:
 
     def hiperparametros(self) -> dict:
         """Lo que define a este modelo (para registrar con que version se predijo)."""
-        return {"xi": self.xi, "reg": self.regularizacion}
+        hp = {"xi": self.xi, "reg": self.regularizacion}
+        if self.regularizacion_estilo is not None:
+            hp["reg_estilo"] = self.regularizacion_estilo
+        return hp
 
     def resumen(self) -> str:
         semivida = np.log(2) / self.xi if self.xi > 0 else float("inf")
