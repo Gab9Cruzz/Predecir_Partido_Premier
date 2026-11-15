@@ -12,9 +12,11 @@ pierde la conectividad que necesita para estimarlo. El modelo Dixon-Coles
 ya separa el nivel de cada division solo con el campo `liga` (un mu por
 liga) -- no hace falta logica nueva para eso.
 
-Deliberadamente fuera de esta primera fase: mercados de cuotas distintos de
-1x2 (over/under, handicap asiatico) y las estadisticas extendidas (tiros,
-corners, tarjetas) -- `Partido` no tiene campos para eso todavia.
+Ademas del resultado, cada `Partido` trae tres juegos de cuotas (cuando
+existen): 1x2 pre-partido, 1x2 de cierre real y mas/menos de 2.5 goles --
+ver BD_SQLITE/ingesta.py para saber de que casa sale cada una. Siguen fuera:
+el handicap asiatico y las estadisticas extendidas (tiros, corners,
+tarjetas), que `Partido` todavia no tiene donde guardar.
 """
 
 from __future__ import annotations
@@ -70,7 +72,36 @@ def _fila_a_partido(fila: sqlite3.Row) -> Partido:
         cuota_local=fila["cuota_local"],
         cuota_empate=fila["cuota_empate"],
         cuota_visitante=fila["cuota_visitante"],
+        cuota_cierre_local=fila["cuota_cierre_local"],
+        cuota_cierre_empate=fila["cuota_cierre_empate"],
+        cuota_cierre_visitante=fila["cuota_cierre_visitante"],
+        cuota_mas_25=fila["cuota_mas_25"],
+        cuota_menos_25=fila["cuota_menos_25"],
     )
+
+
+# Lo que comparten las dos consultas: un partido con los nombres de sus
+# equipos y sus cuotas "en ancho" (una columna por mercado).
+_SELECT_PARTIDOS = """
+    SELECT
+        p.fecha, p.temporada, p.liga,
+        el.nombre AS local, ev.nombre AS visitante,
+        p.goles_local, p.goles_visitante,
+        c.cuota_local, c.cuota_empate, c.cuota_visitante,
+        cc.cuota_local AS cuota_cierre_local,
+        cc.cuota_empate AS cuota_cierre_empate,
+        cc.cuota_visitante AS cuota_cierre_visitante,
+        ou.cuota_local AS cuota_mas_25, ou.cuota_visitante AS cuota_menos_25
+    FROM partidos p
+    JOIN equipos el ON el.id = p.equipo_local_id
+    JOIN equipos ev ON ev.id = p.equipo_visitante_id
+    LEFT JOIN cuotas_cierre c
+        ON c.partido_id = p.id AND c.mercado = '1x2'
+    LEFT JOIN cuotas_cierre cc
+        ON cc.partido_id = p.id AND cc.mercado = '1x2_cierre'
+    LEFT JOIN cuotas_cierre ou
+        ON ou.partido_id = p.id AND ou.mercado = 'over_under' AND ou.linea = 2.5
+"""
 
 
 def cargar_para_ajuste(db_path: Path = DB_PATH) -> list[Partido]:
@@ -81,19 +112,9 @@ def cargar_para_ajuste(db_path: Path = DB_PATH) -> list[Partido]:
     try:
         placeholders = ",".join("?" * len(LIGAS_CARGADAS))
         filas = conn.execute(
-            f"""
-            SELECT
-                p.fecha, p.temporada, p.liga,
-                el.nombre AS local, ev.nombre AS visitante,
-                p.goles_local, p.goles_visitante,
-                c.cuota_local, c.cuota_empate, c.cuota_visitante
-            FROM partidos p
-            JOIN equipos el ON el.id = p.equipo_local_id
-            JOIN equipos ev ON ev.id = p.equipo_visitante_id
-            LEFT JOIN cuotas_cierre c
-                ON c.partido_id = p.id AND c.mercado = '1x2'
+            f"""{_SELECT_PARTIDOS}
             WHERE p.liga IN ({placeholders}) AND p.goles_local IS NOT NULL
-            ORDER BY p.fecha
+            ORDER BY p.fecha, p.id
             """,
             LIGAS_CARGADAS,
         ).fetchall()
@@ -107,26 +128,16 @@ def cargar_proximos(db_path: Path = DB_PATH) -> list[Partido]:
     """Partidos de Premier League que todavia no se jugaron (goles NULL),
     con las cuotas que tenga cargadas `actualizar_resultados.py`.
 
-    Los trae `BD_SQLITE/actualizar_resultados.py --proximos` (o corriendo
-    el script sin flags, que sincroniza las dos cosas). Si nunca se corrio,
-    esto devuelve una lista vacia -- no descarga nada por su cuenta.
+    Los trae `BD_SQLITE/actualizar_resultados.py`, que sincroniza resultados
+    y proximos partidos. Si nunca se corrio, esto devuelve una lista vacia
+    -- no descarga nada por su cuenta.
     """
     conn = _conectar(db_path)
     try:
         filas = conn.execute(
-            """
-            SELECT
-                p.fecha, p.temporada, p.liga,
-                el.nombre AS local, ev.nombre AS visitante,
-                p.goles_local, p.goles_visitante,
-                c.cuota_local, c.cuota_empate, c.cuota_visitante
-            FROM partidos p
-            JOIN equipos el ON el.id = p.equipo_local_id
-            JOIN equipos ev ON ev.id = p.equipo_visitante_id
-            LEFT JOIN cuotas_cierre c
-                ON c.partido_id = p.id AND c.mercado = '1x2'
+            f"""{_SELECT_PARTIDOS}
             WHERE p.liga = 'E0' AND p.goles_local IS NULL
-            ORDER BY p.fecha
+            ORDER BY p.fecha, p.id
             """
         ).fetchall()
     finally:

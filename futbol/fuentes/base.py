@@ -14,18 +14,26 @@ class Partido:
     """Un partido con resultado (o pendiente, si los goles son None)."""
 
     fecha: date
-    liga: str                      # codigo interno de liga (ej. "SP1", "ARG")
-    liga_nombre: str               # nombre legible (ej. "LaLiga")
+    liga: str                      # codigo de liga: "E0" (Premier) o "E1" (Championship)
+    liga_nombre: str               # nombre legible (ej. "Premier League (Inglaterra)")
     temporada: str
     local: str
     visitante: str
     goles_local: int | None = None
     goles_visitante: int | None = None
-    # Cuotas de cierre del mercado (promedio de casas). Sirven de referencia
-    # para medir si el modelo aporta algo por encima del mercado.
+    # Cuotas 1x2 pre-partido (Pinnacle, Bet365 o promedio de casas, segun la
+    # epoca -- ver BD_SQLITE/ingesta.py). Son la referencia "mercado" para
+    # medir si el modelo aporta algo.
     cuota_local: float | None = None
     cuota_empate: float | None = None
     cuota_visitante: float | None = None
+    # Cuotas 1x2 de CIERRE real (solo desde 2012/13). Rival mas duro.
+    cuota_cierre_local: float | None = None
+    cuota_cierre_empate: float | None = None
+    cuota_cierre_visitante: float | None = None
+    # Mas/menos de 2.5 goles, pre-partido.
+    cuota_mas_25: float | None = None
+    cuota_menos_25: float | None = None
 
     @property
     def jugado(self) -> bool:
@@ -45,6 +53,15 @@ class Partido:
     @property
     def tiene_cuotas(self) -> bool:
         return None not in (self.cuota_local, self.cuota_empate, self.cuota_visitante)
+
+    @property
+    def tiene_cuotas_cierre(self) -> bool:
+        return None not in (self.cuota_cierre_local, self.cuota_cierre_empate,
+                            self.cuota_cierre_visitante)
+
+    @property
+    def tiene_mas_menos(self) -> bool:
+        return None not in (self.cuota_mas_25, self.cuota_menos_25)
 
     def __str__(self) -> str:
         marcador = f"{self.goles_local}-{self.goles_visitante}" if self.jugado else "vs"
