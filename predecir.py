@@ -34,7 +34,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent / "BD_SQLITE"))
 import equipos_premier  # noqa: E402
 
-from futbol import evaluacion, registro
+from futbol import evaluacion, registro, salida
 from futbol.backtest import ejecutar as ejecutar_backtest, optimizar_xi
 from futbol.fuentes import bd_local
 from futbol.fuentes.base import equipos_de
@@ -111,6 +111,11 @@ def _mostrar_prediccion(pred: Prediccion, cuotas: tuple | None = None,
           f"{pred.goles_esperados_visitante:.2f}")
     print(f"Marcador top    : {pred.marcadores_probables[0][0]} "
           f"({pred.marcadores_probables[0][1]:.1%})")
+    top3, acumulada = salida.top_marcadores(pred.matriz, 3)
+    print("Top 3           : " + "   ".join(f"{m} {pr:.1%}" for m, pr in top3)
+          + f"   (juntos {acumulada:.1%}: el resto del reparto es muy plano)")
+    print("Goles totales   : " + "   ".join(
+        f"{g}: {pr:.0%}" for g, pr in salida.distribucion_goles_totales(pred.matriz)))
 
     print("\nResultado                probabilidad   cuota justa")
     print("-" * 52)
@@ -173,6 +178,10 @@ def _comparar_con_mercado(pred: Prediccion, cuotas: tuple,
         print("\n  'Valor' solo significa que el modelo discrepa del mercado.")
         print("  El mercado acierta mas que este modelo (mira `backtest`),")
         print("  asi que lo mas probable es que el equivocado sea el modelo.")
+    aviso = salida.aviso_discrepancia(pred.probs, p_mercado,
+                                      (f"Gana {pred.local}", "Empate", f"Gana {pred.visitante}"))
+    if aviso:
+        print(f"\n  AVISO -- {aviso}")
 
 
 # -------------------------------------------------------------------- comandos
@@ -293,6 +302,7 @@ def cmd_proximos(args) -> None:
     print(f"{'fecha':<12}{'partido':<40}{'1':>7}{'X':>7}{'2':>7}{'  xG':>10}  fuente")
     print("-" * 92)
 
+    avisos: list[str] = []
     conn = version = None
     if args.registrar:
         conn = sqlite3.connect(bd_local.DB_PATH)
@@ -323,6 +333,10 @@ def cmd_proximos(args) -> None:
             )
             fuente = "mercado"
             con_cuotas += 1
+            aviso = salida.aviso_discrepancia(
+                pred.probs, probs, (f"Gana {pred.local}", "Empate", f"Gana {pred.visitante}"))
+            if aviso:
+                avisos.append(f"{pred.local} vs {pred.visitante}: {aviso}")
         else:
             probs = pred.probs
             fuente = "modelo"
@@ -343,6 +357,11 @@ def cmd_proximos(args) -> None:
 
     if sin_historico:
         print(f"\n  Sin historico suficiente: {', '.join(sin_historico)}")
+
+    if avisos:
+        print("\n  Discrepancias entre el modelo y el mercado (la tabla muestra el mercado):")
+        for aviso in avisos:
+            print(f"   * {aviso}")
 
     if conn is not None:
         conn.commit()
