@@ -41,6 +41,8 @@ from futbol.fuentes import bd_local
 from futbol.fuentes.base import equipos_de
 from futbol.modelo.ascenso import es_ascendido, mapa_ascendidos
 from futbol.modelo.dixon_coles import (
+    CONFIG_BASE,
+    REGULARIZACION_ESTILO_POR_DEFECTO,
     REGULARIZACION_POR_DEFECTO,
     XI_POR_DEFECTO,
     DixonColes,
@@ -71,6 +73,15 @@ CORRECCION_ASCENSO = (-0.043, -0.063)
 
 # --------------------------------------------------------------------- helpers
 
+def _config_modelo(args) -> dict:
+    """Argumentos de DixonColes que piden los flags de la linea de comandos."""
+    config = {"xi": args.xi, "regularizacion": args.regularizacion,
+              "regularizacion_estilo": args.regularizacion_estilo, "poisson_bivariado": True}
+    if args.modelo_base:
+        config.update({k: v for k, v in CONFIG_BASE.items() if k != "xi"})
+    return config
+
+
 def _cargar_modelo(args) -> tuple[DixonColes, list, dict[str, set[str]]]:
     partidos = bd_local.cargar_para_ajuste()
     if not partidos:
@@ -78,7 +89,7 @@ def _cargar_modelo(args) -> tuple[DixonColes, list, dict[str, set[str]]]:
               "y 'python BD_SQLITE/cargar_datos.py' primero.")
         sys.exit(1)
 
-    modelo = DixonColes(xi=args.xi, regularizacion=args.regularizacion)
+    modelo = DixonColes(**_config_modelo(args))
     modelo.ajustar(partidos)
     ascendidos = mapa_ascendidos(partidos, liga=LIGA_PREDICCION, liga_inferior=LIGA_INFERIOR)
     return modelo, partidos, ascendidos
@@ -490,22 +501,22 @@ def cmd_backtest(args) -> None:
           f"({partidos[0].fecha} -> {partidos[-1].fecha})")
     print("Se entrena con Premier League + Championship (conectividad), pero "
           "solo se puntua Premier League -- es la unica liga que se predice.")
-    print(f"xi={args.xi}  regularizacion={args.regularizacion}  "
-          f"reajuste cada {args.refit} dias  "
-          f"correccion de ascenso={CORRECCION_ASCENSO}")
+    print(f"reajuste cada {args.refit} dias  correccion de ascenso={CORRECCION_ASCENSO}")
+    print(f"modelo: {_config_modelo(args)}")
     if args.opcion:
-        print(f"opciones del modelo: {_parsear_opciones(args.opcion)}")
+        print(f"opciones adicionales: {_parsear_opciones(args.opcion)}")
     if temporadas is not None:
         nombre = "desarrollo" if args.protocolo == "dev" else "HOLD-OUT"
         print(f"Protocolo: {nombre} -- se puntuan las temporadas "
               f"{min(temporadas)} a {max(temporadas)}")
     print()
+    config = _config_modelo(args)
     resultado = ejecutar_backtest(
-        partidos, xi=args.xi, regularizacion=args.regularizacion,
+        partidos, xi=config.pop("xi"), regularizacion=config.pop("regularizacion"),
         dias_minimos=args.dias_minimos, refit_cada_dias=args.refit,
         umbral_ev=args.umbral_ev, evaluar_ligas={LIGA_PREDICCION},
         correccion_ascenso=CORRECCION_ASCENSO, evaluar_temporadas=temporadas,
-        opciones=_parsear_opciones(args.opcion), procesos=args.procesos,
+        opciones={**config, **_parsear_opciones(args.opcion)}, procesos=args.procesos,
     )
     print()
     print(resultado.texto())
@@ -557,7 +568,15 @@ def construir_parser() -> argparse.ArgumentParser:
                         help=f"factor de olvido temporal (por defecto {XI_POR_DEFECTO})")
         sp.add_argument("--regularizacion", type=float,
                         default=REGULARIZACION_POR_DEFECTO,
-                        help="fuerza del encogimiento hacia la media")
+                        help="fuerza del encogimiento hacia la media (sobre la fuerza "
+                             f"del equipo; por defecto {REGULARIZACION_POR_DEFECTO})")
+        sp.add_argument("--regularizacion-estilo", type=float, dest="regularizacion_estilo",
+                        default=REGULARIZACION_ESTILO_POR_DEFECTO,
+                        help="encogimiento del estilo del equipo (ataque - defensa; por "
+                             f"defecto {REGULARIZACION_ESTILO_POR_DEFECTO})")
+        sp.add_argument("--modelo-base", action="store_true", dest="modelo_base",
+                        help="usa el modelo base original (L2 de 2.0 sobre ataque y defensa, "
+                             "sin Poisson bivariado), la referencia de docs/experimentos.md")
         return sp
 
     sp = sub.add_parser("equipos", help="lista los equipos en la base local")

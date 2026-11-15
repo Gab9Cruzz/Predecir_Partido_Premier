@@ -28,11 +28,19 @@ Sobre eso se le anaden tres cosas:
    hace dos anos sigue informando algo. Con xi = 0.0018 (el valor por
    defecto) un partido pierde la mitad de su peso cada ~385 dias.
 
-3. Regularizacion L2 (ridge) sobre ataque y defensa. Cumple dos funciones:
-   fija la indeterminacion del modelo (se puede sumar una constante a todos
-   los ataques sin cambiar nada) y encoge hacia la media a los equipos con
-   pocos partidos: un recien ascendido con 3 jornadas no recibe un rating
-   extremo solo por una racha corta.
+3. Regularizacion L2 (ridge). Cumple dos funciones: fija la indeterminacion
+   del modelo (se puede sumar una constante a todos los ataques sin cambiar
+   nada) y encoge hacia la media a los equipos con pocos partidos: un recien
+   ascendido con 3 jornadas no recibe un rating extremo solo por una racha
+   corta. Se aplica por separado a la fuerza del equipo (ataque + defensa,
+   casi libre) y a su estilo (ataque - defensa, muy encogido): en el backtest
+   la diferencia entre ataque y defensa de un equipo resulto ser en buena
+   parte ruido (docs/experimentos.md, experimento 2).
+
+5. Poisson bivariado en la prediccion: los goles de los dos equipos tienen una
+   covarianza pequena (estimada despues del ajuste) en lugar de la correccion
+   tau de marcadores bajos (experimento 8). El rho de la tau sigue estimandose
+   porque interviene en el ajuste de los ratings.
 
 4. Correccion de recien ascendidos: un equipo que juega su primera
    temporada de vuelta en la liga superior tiende a rendir peor de lo que
@@ -63,10 +71,19 @@ from futbol.fuentes.base import Partido, buscar_equipo
 # Se puede recalcular con: python predecir.py optimizar
 # El historial de experimentos esta en docs/experimentos.md.
 XI_POR_DEFECTO = 0.0018        # semivida ~385 dias
-# Fuerza del encogimiento L2 sobre ataque y defensa, tambien elegida por
-# backtest. Entre 1 y 4 el resultado apenas cambia.
-REGULARIZACION_POR_DEFECTO = 2.0
+# Encogimiento L2 hacia la media, elegido por backtest en desarrollo
+# (docs/experimentos.md, experimentos 2 y 11). Se penaliza por separado la
+# FUERZA del equipo (ataque + defensa) y su ESTILO (ataque - defensa): la
+# fuerza casi libre y el estilo muy encogido, porque la diferencia entre
+# ataque y defensa de un equipo es en buena parte ruido.
+REGULARIZACION_POR_DEFECTO = 0.5          # sobre la fuerza
+REGULARIZACION_ESTILO_POR_DEFECTO = 16.0  # sobre el estilo
 MAX_GOLES = 10
+# El modelo "base" original (L2 de 2.0 sobre ataque y defensa por separado,
+# correccion tau de Dixon-Coles): es contra lo que se mide todo en
+# docs/experimentos.md. DixonColes(**CONFIG_BASE) lo reproduce.
+CONFIG_BASE = {"xi": 0.0018, "regularizacion": 2.0, "regularizacion_estilo": None,
+               "poisson_bivariado": False}
 
 
 @dataclass
@@ -311,11 +328,12 @@ class DixonColes:
     def __init__(self, xi: float = XI_POR_DEFECTO,
                  regularizacion: float = REGULARIZACION_POR_DEFECTO,
                  max_goles: int = MAX_GOLES,
-                 regularizacion_estilo: float | None = None,
-                 poisson_bivariado: bool = False):
+                 regularizacion_estilo: float | None = REGULARIZACION_ESTILO_POR_DEFECTO,
+                 poisson_bivariado: bool = True):
         """regularizacion_estilo: si se pasa, `regularizacion` penaliza solo la
         fuerza del equipo (ataque + defensa) y este valor su estilo (ataque -
-        defensa). Con el mismo valor en los dos equivale al modelo base.
+        defensa). Con el mismo valor en los dos equivale al L2 de siempre sobre
+        ataque y defensa; None desactiva la separacion (modelo base).
 
         poisson_bivariado: en la prediccion, los goles de los dos equipos
         siguen un Poisson bivariado con covarianza constante (estimada despues
@@ -691,12 +709,11 @@ class DixonColes:
 
     def hiperparametros(self) -> dict:
         """Lo que define a este modelo (para registrar con que version se predijo)."""
-        hp = {"xi": self.xi, "reg": self.regularizacion}
-        if self.poisson_bivariado:
-            hp["poisson_bivariado"] = True
-        if self.regularizacion_estilo is not None:
-            hp["reg_estilo"] = self.regularizacion_estilo
-        return hp
+        # Siempre se listan las opciones de estructura: el valor por defecto
+        # cambio entre versiones del modelo y la version tiene que decir cual es.
+        return {"xi": self.xi, "reg": self.regularizacion,
+                "reg_estilo": self.regularizacion_estilo,
+                "poisson_bivariado": self.poisson_bivariado}
 
     def resumen(self) -> str:
         semivida = np.log(2) / self.xi if self.xi > 0 else float("inf")

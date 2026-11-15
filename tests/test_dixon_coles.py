@@ -127,7 +127,7 @@ def test_con_pocos_partidos_no_ajusta(partidos_sinteticos):
 
 
 def test_regularizacion_separada_con_el_mismo_valor_es_el_modelo_base(partidos_sinteticos):
-    base = DixonColes(regularizacion=2.0).ajustar(partidos_sinteticos)
+    base = DixonColes(regularizacion=2.0, regularizacion_estilo=None).ajustar(partidos_sinteticos)
     igual = DixonColes(regularizacion=2.0, regularizacion_estilo=2.0).ajustar(partidos_sinteticos)
     np.testing.assert_allclose(igual.ataque, base.ataque, atol=1e-4)
     np.testing.assert_allclose(igual.defensa, base.defensa, atol=1e-4)
@@ -189,7 +189,7 @@ def test_el_modelo_bivariado_da_matrices_validas_y_el_base_no_cambia(partidos_si
     pred = modelo.predecir("Sup0", "Sup3", liga="E0", estricto=True)
     assert pred.matriz.sum() == pytest.approx(1.0, abs=1e-12) and (pred.matriz >= 0).all()
     assert 0 < modelo.covarianza < 0.4
-    assert DixonColes().ajustar(partidos_sinteticos).covarianza == 0.0
+    assert DixonColes(poisson_bivariado=False).ajustar(partidos_sinteticos).covarianza == 0.0
 
 
 # ------------------------------------------------------------------ incertidumbre
@@ -237,3 +237,32 @@ def test_sin_los_datos_no_se_puede_calcular_la_incertidumbre(partidos_sinteticos
     with pytest.raises(RuntimeError, match="no conserva los datos"):
         modelo.incertidumbre("Sup0", "Sup3", liga="E0")
     assert modelo.predecir("Sup0", "Sup3", liga="E0", estricto=True).prob_local > 0   # lo demas sigue
+
+
+# -------------------------------------------------------- configuracion por defecto
+
+def test_el_modelo_por_defecto_es_la_configuracion_final():
+    from futbol.modelo.dixon_coles import (
+        CONFIG_BASE,
+        REGULARIZACION_ESTILO_POR_DEFECTO,
+        REGULARIZACION_POR_DEFECTO,
+    )
+    assert DixonColes().hiperparametros() == {"xi": 0.0018, "reg": REGULARIZACION_POR_DEFECTO,
+                                              "reg_estilo": REGULARIZACION_ESTILO_POR_DEFECTO,
+                                              "poisson_bivariado": True}
+    assert (REGULARIZACION_POR_DEFECTO, REGULARIZACION_ESTILO_POR_DEFECTO) == (0.5, 16.0)
+    # El modelo base original sigue reproducible, y es otro.
+    base = DixonColes(**CONFIG_BASE)
+    assert base.hiperparametros() == {"xi": 0.0018, "reg": 2.0, "reg_estilo": None,
+                                      "poisson_bivariado": False}
+
+
+def test_el_modelo_base_conserva_el_comportamiento_original(partidos_sinteticos):
+    from futbol.modelo.dixon_coles import CONFIG_BASE
+    base = DixonColes(**CONFIG_BASE).ajustar(partidos_sinteticos)
+    assert base.covarianza == 0.0
+    pred = base.predecir("Sup0", "Sup3", liga="E0", estricto=True)
+    # Con tau y L2 clasico, el 0-0 y el 1-1 tienen la correccion de Dixon-Coles.
+    independiente = np.outer(*(np.exp(-l) * l ** np.arange(11) / np.cumprod([1, *range(1, 11)])
+                               for l in (pred.goles_esperados_local, pred.goles_esperados_visitante)))
+    assert not np.allclose(pred.matriz[:2, :2] / pred.matriz.sum(), independiente[:2, :2])
