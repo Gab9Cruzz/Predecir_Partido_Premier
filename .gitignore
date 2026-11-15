@@ -4,3 +4,6 @@ __pycache__/
 venv/
 BD_SQLITE/*.db
 CLAUDE.md
+.pytest_cache/
+# Detalle por partido de cada backtest (se regenera; ver docs/experimentos.md)
+resultados/

@@ -1,4 +1,8 @@
+# Ejecucion: el modelo (numpy, scipy) y la ingesta de BD_SQLITE/ (requests, pandas).
 requests>=2.31
 numpy>=1.26
 scipy>=1.11
 pandas>=2.0
+
+# Desarrollo: solo hace falta para correr los tests (python -m pytest).
+pytest>=8.0
