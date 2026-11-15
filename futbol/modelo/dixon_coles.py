@@ -151,16 +151,35 @@ def _tau(x: np.ndarray, y: np.ndarray, lh: np.ndarray, la: np.ndarray,
     return t
 
 
-def _objetivo_y_gradiente(theta: np.ndarray, n: int, idx_local: np.ndarray,
-                          idx_visit: np.ndarray, idx_liga: np.ndarray,
-                          gl: np.ndarray, gv: np.ndarray, peso: np.ndarray,
-                          reg: float) -> tuple[float, np.ndarray]:
+@dataclass
+class _Problema:
+    """Los datos de un ajuste, ya convertidos a arreglos.
+
+    Se agrupan en un objeto para poder pasarlos al objetivo (una funcion suelta,
+    no una clausura dentro de `ajustar`, para comprobar el gradiente analitico
+    contra diferencias finitas en los tests) sin una lista de argumentos que
+    crece con cada opcion del modelo.
+    """
+
+    n: int                   # equipos
+    n_ligas: int
+    idx_local: np.ndarray    # equipo local de cada partido
+    idx_visit: np.ndarray
+    idx_liga: np.ndarray
+    gl: np.ndarray           # goles del local y del visitante
+    gv: np.ndarray
+    peso: np.ndarray         # peso temporal de cada partido
+    reg: float               # fuerza del L2 sobre ataque y defensa
+
+
+def _objetivo_y_gradiente(theta: np.ndarray, problema: _Problema) -> tuple[float, np.ndarray]:
     """Menos log-verosimilitud ponderada (mas penalizacion L2) y su gradiente.
 
     theta = [ataque (n), defensa (n), ventaja de local, rho, mu por liga].
-    Es una funcion suelta, y no una clausura dentro de `ajustar`, para poder
-    comprobar el gradiente analitico contra diferencias finitas en los tests.
     """
+    n, idx_local, idx_visit, idx_liga = (problema.n, problema.idx_local,
+                                         problema.idx_visit, problema.idx_liga)
+    gl, gv, peso, reg = problema.gl, problema.gv, problema.peso, problema.reg
     ataque = theta[:n]
     defensa = theta[n:2 * n]
     ventaja = theta[2 * n]
@@ -306,9 +325,10 @@ class DixonColes:
             + [(-1.5, 2.0)] * n_ligas
         )
 
-        res = minimize(_objetivo_y_gradiente, theta0, jac=True,
-                       args=(n, idx_local, idx_visit, idx_liga, gl, gv, peso,
-                             self.regularizacion),
+        problema = _Problema(n=n, n_ligas=n_ligas, idx_local=idx_local, idx_visit=idx_visit,
+                             idx_liga=idx_liga, gl=gl, gv=gv, peso=peso,
+                             reg=self.regularizacion)
+        res = minimize(_objetivo_y_gradiente, theta0, jac=True, args=(problema,),
                        method="L-BFGS-B", bounds=limites,
                        options={"maxiter": 2000, "ftol": 1e-10})
 

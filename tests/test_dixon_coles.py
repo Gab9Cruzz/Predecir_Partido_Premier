@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from futbol.modelo.dixon_coles import DixonColes, _objetivo_y_gradiente
+from futbol.modelo.dixon_coles import DixonColes, _objetivo_y_gradiente, _Problema
 
 
 def _datos_del_objetivo(partidos, xi: float = 0.0018):
@@ -16,35 +16,35 @@ def _datos_del_objetivo(partidos, xi: float = 0.0018):
     indice_liga = {lg: i for i, lg in enumerate(ligas)}
     referencia = max(p.fecha for p in partidos)
     dias = np.array([(referencia - p.fecha).days for p in partidos], dtype=float)
-    return (
-        len(equipos), len(ligas),
-        np.array([indice[p.local] for p in partidos]),
-        np.array([indice[p.visitante] for p in partidos]),
-        np.array([indice_liga[p.liga] for p in partidos]),
-        np.array([p.goles_local for p in partidos], dtype=float),
-        np.array([p.goles_visitante for p in partidos], dtype=float),
-        np.exp(-xi * dias),
+    return _Problema(
+        n=len(equipos), n_ligas=len(ligas),
+        idx_local=np.array([indice[p.local] for p in partidos]),
+        idx_visit=np.array([indice[p.visitante] for p in partidos]),
+        idx_liga=np.array([indice_liga[p.liga] for p in partidos]),
+        gl=np.array([p.goles_local for p in partidos], dtype=float),
+        gv=np.array([p.goles_visitante for p in partidos], dtype=float),
+        peso=np.exp(-xi * dias), reg=2.0,
     )
 
 
 @pytest.mark.parametrize("rho", [-0.12, 0.0, 0.08])
 def test_gradiente_analitico_coincide_con_diferencias_finitas(partidos_sinteticos, rho):
-    n, n_ligas, idx_l, idx_v, idx_liga, gl, gv, peso = _datos_del_objetivo(partidos_sinteticos)
+    problema = _datos_del_objetivo(partidos_sinteticos)
+    n, n_ligas = problema.n, problema.n_ligas
     rng = np.random.default_rng(3)
     theta = np.concatenate([
         rng.normal(0, 0.3, n), rng.normal(0, 0.3, n), [0.22], [rho],
         rng.normal(0.15, 0.05, n_ligas),
     ])
-    args = (n, idx_l, idx_v, idx_liga, gl, gv, peso, 2.0)
-    _, analitico = _objetivo_y_gradiente(theta, *args)
+    _, analitico = _objetivo_y_gradiente(theta, problema)
 
     h = 1e-6
     numerico = np.empty_like(theta)
     for k in range(theta.size):
         paso = np.zeros_like(theta)
         paso[k] = h
-        numerico[k] = (_objetivo_y_gradiente(theta + paso, *args)[0]
-                       - _objetivo_y_gradiente(theta - paso, *args)[0]) / (2 * h)
+        numerico[k] = (_objetivo_y_gradiente(theta + paso, problema)[0]
+                       - _objetivo_y_gradiente(theta - paso, problema)[0]) / (2 * h)
 
     np.testing.assert_allclose(analitico, numerico, rtol=1e-5, atol=1e-5)
 
