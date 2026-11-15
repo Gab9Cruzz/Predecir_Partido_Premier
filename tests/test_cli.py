@@ -57,3 +57,10 @@ def test_las_opciones_experimentales_se_interpretan_como_numeros_o_texto():
         "a": 2, "b": 0.5, "c": None, "d": True, "e": "hola"}
     with pytest.raises(ValueError):
         predecir._parsear_opciones(["sin_igual"])
+
+
+def test_detalle_es_opcional_en_partido_y_proximos(parser):
+    assert parser.parse_args(["partido", "--local", "A", "--visitante", "B"]).detalle is False
+    assert parser.parse_args(["partido", "--local", "A", "--visitante", "B", "--detalle"]).detalle
+    assert parser.parse_args(["proximos", "--detalle"]).detalle
+    assert parser.parse_args(["proximos"]).detalle is False

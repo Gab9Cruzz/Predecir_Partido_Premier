@@ -190,3 +190,50 @@ def test_el_modelo_bivariado_da_matrices_validas_y_el_base_no_cambia(partidos_si
     assert pred.matriz.sum() == pytest.approx(1.0, abs=1e-12) and (pred.matriz >= 0).all()
     assert 0 < modelo.covarianza < 0.4
     assert DixonColes().ajustar(partidos_sinteticos).covarianza == 0.0
+
+
+# ------------------------------------------------------------------ incertidumbre
+
+def test_la_incertidumbre_es_coherente_y_reproducible(partidos_sinteticos):
+    modelo = DixonColes().ajustar(partidos_sinteticos)
+    inc = modelo.incertidumbre("Sup0", "Sup3", liga="E0")
+    pred = modelo.predecir("Sup0", "Sup3", liga="E0", estricto=True)
+    assert inc.sd_log_local > 0 and inc.sd_log_visitante > 0
+    assert inc.lambda_local[0] < pred.goles_esperados_local < inc.lambda_local[1]
+    assert inc.lambda_visitante[0] < pred.goles_esperados_visitante < inc.lambda_visitante[1]
+    for (bajo, alto), valor in ((inc.prob_local, pred.prob_local), (inc.prob_empate, pred.prob_empate),
+                                (inc.prob_visitante, pred.prob_visitante)):
+        assert 0 < bajo < alto < 1
+        assert bajo - 0.02 < valor < alto + 0.02
+    assert modelo.incertidumbre("Sup0", "Sup3", liga="E0") == inc          # misma semilla
+
+
+def test_con_mas_datos_hay_menos_incertidumbre(partidos_sinteticos):
+    poco = DixonColes().ajustar(partidos_sinteticos[:140])
+    mucho = DixonColes().ajustar(partidos_sinteticos)
+    a = poco.incertidumbre("Sup0", "Sup1", liga="E0")
+    b = mucho.incertidumbre("Sup0", "Sup1", liga="E0")
+    assert b.sd_log_local < a.sd_log_local and b.sd_log_visitante < a.sd_log_visitante
+    assert (b.prob_local[1] - b.prob_local[0]) < (a.prob_local[1] - a.prob_local[0])
+
+
+def test_un_intervalo_mas_ancho_con_mayor_nivel(partidos_sinteticos):
+    modelo = DixonColes().ajustar(partidos_sinteticos)
+    estrecho = modelo.incertidumbre("Sup0", "Sup3", liga="E0", nivel=0.5)
+    ancho = modelo.incertidumbre("Sup0", "Sup3", liga="E0", nivel=0.95)
+    assert ancho.lambda_local[1] - ancho.lambda_local[0] > estrecho.lambda_local[1] - estrecho.lambda_local[0]
+
+
+def test_la_covarianza_de_los_parametros_es_simetrica_y_positiva(partidos_sinteticos):
+    modelo = DixonColes().ajustar(partidos_sinteticos)
+    cov = modelo._covarianza_de_theta()
+    np.testing.assert_allclose(cov, cov.T, atol=1e-9)
+    assert np.linalg.eigvalsh(cov).min() > -1e-9
+
+
+def test_sin_los_datos_no_se_puede_calcular_la_incertidumbre(partidos_sinteticos):
+    modelo = DixonColes().ajustar(partidos_sinteticos)
+    modelo.liberar_datos()
+    with pytest.raises(RuntimeError, match="no conserva los datos"):
+        modelo.incertidumbre("Sup0", "Sup3", liga="E0")
+    assert modelo.predecir("Sup0", "Sup3", liga="E0", estricto=True).prob_local > 0   # lo demas sigue

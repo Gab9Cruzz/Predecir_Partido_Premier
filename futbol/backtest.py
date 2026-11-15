@@ -176,9 +176,11 @@ def _ajustar_hasta(fecha: date, config: dict) -> DixonColes | None:
     None si no hay partidos suficientes."""
     historico = _JUGADOS[:bisect_left(_FECHAS, fecha)]
     try:
-        return DixonColes(**config).ajustar(historico, referencia=fecha)
+        modelo = DixonColes(**config).ajustar(historico, referencia=fecha)
     except ValueError:
         return None
+    modelo.liberar_datos()      # pesan mucho mas que los parametros y no se usan aca
+    return modelo
 
 
 def _fechas_de_ajuste(a_evaluar: list[Partido], refit_cada_dias: int) -> list[date]:

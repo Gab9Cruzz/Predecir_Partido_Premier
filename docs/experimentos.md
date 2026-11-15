@@ -46,6 +46,9 @@ probabilidades 1X2 juntas.
 | 8 | **Poisson bivariado con covarianza** (sin hiperparámetros: se estima sola) | 8.318 | 0.19733 | −0.00010 [−0.00016, −0.00004] | 0.9731 | 0.0099 | **aceptado**, aún no es el valor por defecto | Mejora mínima pero el intervalo no cruza el cero. LogLoss y Brier no se separan de la base (los intervalos cruzan el cero) |
 | 9 | Binomial negativa en lugar de Poisson (sobredispersión) | 8.318 | 0.19776 \* | +0.00000 [+0.00000, +0.00000] \* | 0.9744 | — | **rechazado** | La sobredispersión estimada es la mínima permitida (α = 0.0001): los goles son Poisson dados los λ |
 | 10 | Ratings con tiros: xG proxy mezclado con los goles (peso 0.9 en goles) | 8.318 | 0.19768 \* | −0.00008 [−0.00018, +0.00002] \* | 0.9742 | — | **rechazado** | No se separa del ruido; con más peso al proxy empeora (+0.0015 con 0.25) |
+| 11 | Reajuste de `xi` y de la regularización sobre la estructura aceptada (2 + 8) | 8.318 | 0.19714 (xi 0.0018) | `xi` 0.0025 contra la configuración 13: −0.00013 [−0.00036, +0.00010] | 0.9710 | 0.0103 | **sin cambios** | Ningún valor se separa del ruido; los actuales (xi 0.0018, 0.5 / 16) se mantienen |
+| 12 | Revalidación de `CORRECCION_ASCENSO` con solo desarrollo | 8.318 | 0.19746 \* | sin corrección: +0.00016 (ee 0.00014); estimada: +0.00005 (ee 0.00004) \* | 0.9732 | — | **sin cambios** | La constante actual es compatible con la reestimada y mejor que no corregir; se conserva |
+| 13 | **Configuración final** = 2 + 8 (fuerza 0.5, estilo 16, Poisson bivariado, xi 0.0018) | 8.318 | 0.19714 | −0.00029 [−0.00055, −0.00004] | 0.9722 | 0.0078 | **adoptada** | Es el modelo por defecto desde este punto; las filas 2 y 8 se suman casi exactamente |
 
 ## Línea base en detalle (fila 1)
 
@@ -307,3 +310,69 @@ del proxy con los goles es 0.43 (local) y 0.44 (visitante).
 más peso empeora de forma clara: los tiros no aportan información por encima de
 los goles para predecir resultados. Archivado en
 `rechazado/exp10-xg-proxy-tiros`.
+
+## Experimentos 11 y 12 — reajuste de hiperparámetros y de la corrección de ascendidos
+
+**11. `xi` y regularización.** Barrido sobre la estructura aceptada (reajuste
+cada 28 días, diferencia de RPS contra el **modelo base**; la configuración
+0.5 / 16 / bivariado con xi 0.0018 queda en −0.00030):
+
+| variante sobre la configuración | ΔRPS contra la base (ee) |
+|---|---|
+| xi 0.0010 | +0.00037 (0.00022) |
+| xi 0.0014 | −0.00008 (0.00015) |
+| **xi 0.0018 (actual)** | **−0.00030 (0.00013)** |
+| xi 0.0025 | −0.00038 (0.00017) |
+| xi 0.0035 | −0.00009 (0.00027) |
+| fuerza 0.25 / 1 (estilo 16) | −0.00028 / −0.00029 |
+| estilo 8 / 64 (fuerza 0.5) | −0.00027 / −0.00033 |
+
+El único candidato que se movía era xi 0.0025. Se confirmó con reajuste cada 7
+días y bootstrap, contra la configuración con xi 0.0018: ΔRPS = −0.00013, IC
+95% [−0.00036, +0.00010], con ECE 1X2 peor (0.0103 contra 0.0078). **No se
+cambia.** El resto de los valores no distingue unos de otros.
+
+**12. Corrección de recién ascendidos.** `CORRECCION_ASCENSO = (−0.043, −0.063)`
+se había medido sobre equipo-temporadas de 2001 a 2026, es decir, **con datos de
+las temporadas que ahora son el hold-out**. Se reestimó usando solo desarrollo
+(`scripts/estimar_ascenso.py`; 66 equipo-temporadas, 4.724 observaciones de
+goles), con Poisson y offset del propio modelo:
+
+| | ataque | defensa |
+|---|---|---|
+| constante actual | −0.043 | −0.063 |
+| reestimada, solo desarrollo | −0.062 ± 0.039 | −0.077 ± 0.031 |
+
+La actual cae dentro del intervalo de la reestimada. En el backtest (reajuste
+cada 28 días, configuración final): sin corrección, +0.00016 (ee 0.00014); con la
+reestimada, +0.00005 (ee 0.00004); con una corrección débil (−0.02, −0.03),
++0.00002 (ee 0.00007). **Se conserva la constante.** Efecto: la corrección entera
+vale menos de dos décimas de milésima de RPS, así que el pequeño contacto de la
+constante original con el hold-out no puede mover el resultado final de forma
+apreciable.
+
+## Configuración final (fila 13)
+
+Fuerza 0.5, estilo 16, Poisson bivariado, xi 0.0018, corrección de ascenso
+sin cambios. Es la combinación de los experimentos 2 y 8: la suma de sus
+efectos individuales (−0.00023 y −0.00010) casi coincide con el efecto de la
+combinación (−0.00029), es decir, no se pisan.
+
+| métrica | base (fila 1) | final (fila 13) | diferencia (IC 95%) |
+|---|---|---|---|
+| RPS | 0.19743 | 0.19714 | −0.00029 [−0.00055, −0.00004] |
+| LogLoss | 0.9734 | 0.9722 | −0.00114 [−0.00207, −0.00021] |
+| Brier 1X2 | 0.5789 | 0.5782 | −0.00069 [−0.00130, −0.00009] |
+| Brier +2.5 goles | 0.2477 | 0.2470 | −0.00075 [−0.00120, −0.00031] |
+| Brier ambos marcan | 0.2488 | 0.2485 | −0.00034 [−0.00072, +0.00005] |
+| ECE 1X2 | 0.0112 | 0.0078 | |
+| ECE +2.5 goles | 0.0294 | 0.0168 | |
+| ECE ambos marcan | 0.0111 | 0.0085 | |
+| modelo − mercado pre-partido, RPS | +0.0032 [+0.0022, +0.0042] | +0.0029 [+0.0020, +0.0039] | |
+| modelo − mercado de cierre, RPS | +0.0046 [+0.0030, +0.0062] | +0.0044 [+0.0028, +0.0060] | |
+
+Honestidad sobre el resultado: se pasó de +0.0032 a +0.0029 contra el mercado,
+sin llegar a la meta de +0.002. Dos de los tres hiperparámetros de la
+configuración (0.5 y 16) y la decisión de probar tres variantes del empate se
+tomaron mirando estas mismas temporadas, así que el hold-out va a mostrar una
+mejora menor o nula.

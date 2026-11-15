@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import dataclasses
 import json
 import sqlite3
 import sys
@@ -98,8 +99,25 @@ def _ajuste_ascenso(equipo: str, temporada: str | None,
     return CORRECCION_ASCENSO
 
 
+def _texto_incertidumbre(inc) -> list[str]:
+    """Lineas que explican cuanto puede moverse la prediccion por la
+    incertidumbre de los parametros (ver DixonColes.incertidumbre)."""
+    pct = f"{inc.nivel:.0%}"
+    return [
+        f"Incertidumbre de los parametros (intervalo del {pct}; orientativa)",
+        f"  goles esperados local     {inc.lambda_local[0]:.2f} - {inc.lambda_local[1]:.2f}",
+        f"  goles esperados visitante {inc.lambda_visitante[0]:.2f} - {inc.lambda_visitante[1]:.2f}",
+        f"  P(gana local)     {inc.prob_local[0]:.0%} - {inc.prob_local[1]:.0%}",
+        f"  P(empate)         {inc.prob_empate[0]:.0%} - {inc.prob_empate[1]:.0%}",
+        f"  P(gana visitante) {inc.prob_visitante[0]:.0%} - {inc.prob_visitante[1]:.0%}",
+        "  Es la incertidumbre sobre la fuerza de los equipos, no sobre el azar del partido",
+        "  (eso ya esta en las probabilidades). Un recien ascendido o un equipo con pocos",
+        "  partidos tiene intervalos mas anchos.",
+    ]
+
+
 def _mostrar_prediccion(pred: Prediccion, cuotas: tuple | None = None,
-                        umbral_ev: float = 0.03) -> None:
+                        umbral_ev: float = 0.03, incertidumbre=None) -> None:
     print()
     print(BARRA)
     print(f"  {pred.local}  vs  {pred.visitante}")
@@ -109,6 +127,8 @@ def _mostrar_prediccion(pred: Prediccion, cuotas: tuple | None = None,
               f"(confianza {confianza:.0%})")
     print(f"\nGoles esperados : {pred.goles_esperados_local:.2f} - "
           f"{pred.goles_esperados_visitante:.2f}")
+    if incertidumbre is not None:
+        print("\n" + "\n".join(_texto_incertidumbre(incertidumbre)) + "\n")
     print(f"Marcador top    : {pred.marcadores_probables[0][0]} "
           f"({pred.marcadores_probables[0][1]:.1%})")
     top3, acumulada = salida.top_marcadores(pred.matriz, 3)
@@ -239,6 +259,12 @@ def cmd_partido(args) -> None:
     if visitante != visitante_catalogo:
         pred.emparejamientos.append((visitante_catalogo, visitante, conf_v))
 
+    incertidumbre = None
+    if args.detalle:
+        incertidumbre = modelo.incertidumbre(
+            local, visitante, liga=LIGA_PREDICCION,
+            ajuste_local=ajuste_local, ajuste_visitante=ajuste_visitante)
+
     if args.json:
         print(json.dumps({
             "local": pred.local,
@@ -256,6 +282,8 @@ def cmd_partido(args) -> None:
             "doble_oportunidad_1x": pred.prob_local_o_empate,
             "doble_oportunidad_x2": pred.prob_visitante_o_empate,
             "marcadores": pred.marcadores_probables[:5],
+            **({"incertidumbre": dataclasses.asdict(incertidumbre)}
+               if incertidumbre is not None else {}),
         }, indent=2, ensure_ascii=False))
         return
     print(f"\n{modelo.resumen()}")
@@ -263,7 +291,7 @@ def cmd_partido(args) -> None:
                   if aj != (0.0, 0.0)]
     if corregidos:
         print(f"  correccion de recien ascendido aplicada a: {', '.join(corregidos)}")
-    _mostrar_prediccion(pred, cuotas)
+    _mostrar_prediccion(pred, cuotas, incertidumbre=incertidumbre)
     print()
 
 
@@ -303,6 +331,7 @@ def cmd_proximos(args) -> None:
     print("-" * 92)
 
     avisos: list[str] = []
+    incertidumbres: list = []
     conn = version = None
     if args.registrar:
         conn = sqlite3.connect(bd_local.DB_PATH)
@@ -345,6 +374,12 @@ def cmd_proximos(args) -> None:
             estado = registro.registrar(conn, p, pred, version, fuente)
             estados[estado] = estados.get(estado, 0) + 1
 
+        if args.detalle:
+            inc = modelo.incertidumbre(pred.local, pred.visitante, liga=LIGA_PREDICCION,
+                                       ajuste_local=ajuste_local,
+                                       ajuste_visitante=ajuste_visitante)
+            incertidumbres.append((f"{pred.local} vs {pred.visitante}", inc))
+
         enfrentamiento = f"{pred.local} vs {pred.visitante}"
         # Un equipo con pocos partidos tiene el rating muy encogido: su
         # prediccion (cuando viene del modelo) es poco de fiar.
@@ -357,6 +392,15 @@ def cmd_proximos(args) -> None:
 
     if sin_historico:
         print(f"\n  Sin historico suficiente: {', '.join(sin_historico)}")
+
+    if incertidumbres:
+        print("\n  Incertidumbre de los parametros del modelo (intervalo del 90%, orientativa):")
+        for nombre, inc in incertidumbres:
+            print(f"   {nombre:<38} xG {inc.lambda_local[0]:.2f}-{inc.lambda_local[1]:.2f} / "
+                  f"{inc.lambda_visitante[0]:.2f}-{inc.lambda_visitante[1]:.2f}   "
+                  f"P(1) {inc.prob_local[0]:.0%}-{inc.prob_local[1]:.0%}  "
+                  f"P(X) {inc.prob_empate[0]:.0%}-{inc.prob_empate[1]:.0%}  "
+                  f"P(2) {inc.prob_visitante[0]:.0%}-{inc.prob_visitante[1]:.0%}")
 
     if avisos:
         print("\n  Discrepancias entre el modelo y el mercado (la tabla muestra el mercado):")
@@ -527,6 +571,8 @@ def construir_parser() -> argparse.ArgumentParser:
     sp.add_argument("--cuotas", type=float, nargs=3, metavar=("1", "X", "2"),
                     help="cuotas decimales del mercado para comparar")
     sp.add_argument("--json", action="store_true", help="salida en JSON")
+    sp.add_argument("--detalle", action="store_true",
+                    help="agrega los intervalos de incertidumbre de los parametros")
     sp.set_defaults(func=cmd_partido)
 
     sp = con_hiperparametros(sub.add_parser("ratings", help="tabla de fuerza de los equipos"))
@@ -534,6 +580,8 @@ def construir_parser() -> argparse.ArgumentParser:
 
     sp = con_hiperparametros(
         sub.add_parser("proximos", help="predice los proximos partidos de Premier League"))
+    sp.add_argument("--detalle", action="store_true",
+                    help="agrega los intervalos de incertidumbre de los parametros")
     sp.add_argument("--registrar", action="store_true",
                     help="guarda las predicciones en la base (tabla `predicciones`) "
                          "para evaluarlas despues con el comando 'evaluar'")

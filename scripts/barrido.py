@@ -5,8 +5,9 @@
 
 Cada argumento es una configuracion: pares clave=valor separados por comas
 ("base" = el modelo base, sin cambios). `xi` y `regularizacion` son los
-hiperparametros de siempre; cualquier otra clave se pasa tal cual a
-DixonColes (las opciones experimentales de docs/experimentos.md).
+hiperparametros de siempre; `sin_ascenso=True` o `ascenso_da=..,ascenso_dd=..`
+cambian la correccion de recien ascendidos; cualquier otra clave se pasa tal
+cual a DixonColes (las opciones experimentales de docs/experimentos.md).
 
 La PRIMERA configuracion es la referencia: para cada una se imprime el RPS y
 la diferencia contra ella con su error estandar. Es una herramienta para
@@ -71,10 +72,15 @@ def main() -> None:
         opciones = parsear(configuracion)
         xi = opciones.pop("xi", XI_POR_DEFECTO)
         regularizacion = opciones.pop("regularizacion", REGULARIZACION_POR_DEFECTO)
+        correccion = None if args.sin_ascenso else CORRECCION_ASCENSO
+        if opciones.pop("sin_ascenso", False):
+            correccion = None
+        elif "ascenso_da" in opciones or "ascenso_dd" in opciones:
+            correccion = (opciones.pop("ascenso_da", CORRECCION_ASCENSO[0]),
+                          opciones.pop("ascenso_dd", CORRECCION_ASCENSO[1]))
         res = ejecutar(partidos, xi=xi, regularizacion=regularizacion, refit_cada_dias=args.refit,
                        evaluar_ligas={"E0"}, evaluar_temporadas=temporadas, verboso=False,
-                       correccion_ascenso=None if args.sin_ascenso else CORRECCION_ASCENSO,
-                       opciones=opciones, procesos=args.procesos)
+                       correccion_ascenso=correccion, opciones=opciones, procesos=args.procesos)
         P = np.array([[f["p_local"], f["p_empate"], f["p_visitante"]] for f in res.detalle])
         R = evaluacion._reales(res.detalle)
         rps = evaluacion.rps_por_partido(P, R)

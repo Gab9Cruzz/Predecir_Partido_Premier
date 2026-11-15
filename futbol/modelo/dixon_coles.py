@@ -54,7 +54,7 @@ from datetime import date
 import numpy as np
 from scipy.optimize import minimize, minimize_scalar
 from scipy.special import gammaln
-from scipy.stats import poisson
+from scipy.stats import norm, poisson
 
 from futbol.fuentes.base import Partido, buscar_equipo
 
@@ -135,6 +135,21 @@ class Prediccion:
     @property
     def probs(self) -> np.ndarray:
         return np.array([self.prob_local, self.prob_empate, self.prob_visitante])
+
+
+@dataclass
+class Incertidumbre:
+    """Cuanto se mueve una prediccion por la incertidumbre de los parametros.
+    Ver `DixonColes.incertidumbre`."""
+
+    nivel: float                                  # p. ej. 0.90
+    sd_log_local: float                           # desvio de log(lambda) del local
+    sd_log_visitante: float
+    lambda_local: tuple[float, float]             # intervalo de la lambda
+    lambda_visitante: tuple[float, float]
+    prob_local: tuple[float, float]               # intervalo de cada probabilidad 1X2
+    prob_empate: tuple[float, float]
+    prob_visitante: tuple[float, float]
 
 
 def _tau(x: np.ndarray, y: np.ndarray, lh: np.ndarray, la: np.ndarray,
@@ -334,6 +349,11 @@ class DixonColes:
         self.ultima_fecha_datos: date | None = None
         self.convergio: bool = False
         self.log_verosimilitud: float = 0.0
+        # Datos y parametros del ajuste, para calcular la incertidumbre bajo
+        # demanda (ver `incertidumbre`). `liberar_datos` los suelta.
+        self._problema: _Problema | None = None
+        self._theta: np.ndarray | None = None
+        self._covarianza_theta: np.ndarray | None = None
 
     # ------------------------------------------------------------------ ajuste
 
@@ -404,6 +424,9 @@ class DixonColes:
         self.mu = res.x[2 * n + 2:]
         if self.poisson_bivariado:
             self._ajustar_covarianza(idx_local, idx_visit, idx_liga, gl, gv, peso)
+        self._problema = problema
+        self._theta = res.x.copy()
+        self._covarianza_theta = None
         self.convergio = bool(res.success)
         self.log_verosimilitud = float(-res.fun)
         return self
@@ -465,6 +488,25 @@ class DixonColes:
         la = np.exp(mu + self.ataque[j] - self.defensa[i])
         return float(lh), float(la)
 
+    def _matriz_marcadores(self, lh: float, la: float) -> np.ndarray:
+        """Probabilidad de cada marcador exacto dados los goles esperados."""
+        n = self.max_goles + 1
+        goles = np.arange(n)
+        if self.poisson_bivariado:
+            matriz = _matriz_bivariada(lh, la, self.covarianza, self.max_goles)
+        else:
+            pmf_local = poisson.pmf(goles, lh)
+            pmf_visit = poisson.pmf(goles, la)
+            matriz = np.outer(pmf_local, pmf_visit)
+
+            # Correccion de marcadores bajos.
+            matriz[0, 0] *= 1.0 - lh * la * self.rho
+            matriz[0, 1] *= 1.0 + lh * self.rho
+            matriz[1, 0] *= 1.0 + la * self.rho
+            matriz[1, 1] *= 1.0 - self.rho
+        matriz = np.maximum(matriz, 0.0)
+        return matriz / matriz.sum()
+
     def predecir(self, local: str, visitante: str, liga: str | None = None,
                  campo_neutral: bool = False, estricto: bool = False,
                  ajuste_local: tuple[float, float] = (0.0, 0.0),
@@ -514,22 +556,7 @@ class DixonColes:
         lh = float(np.exp(mu + (self.ataque[i] + da_i) - (self.defensa[j] + dd_j) + plus_local))
         la = float(np.exp(mu + (self.ataque[j] + da_j) - (self.defensa[i] + dd_i) + plus_visita))
 
-        n = self.max_goles + 1
-        goles = np.arange(n)
-        if self.poisson_bivariado:
-            matriz = _matriz_bivariada(lh, la, self.covarianza, self.max_goles)
-        else:
-            pmf_local = poisson.pmf(goles, lh)
-            pmf_visit = poisson.pmf(goles, la)
-            matriz = np.outer(pmf_local, pmf_visit)
-
-            # Correccion de marcadores bajos.
-            matriz[0, 0] *= 1.0 - lh * la * self.rho
-            matriz[0, 1] *= 1.0 + lh * self.rho
-            matriz[1, 0] *= 1.0 + la * self.rho
-            matriz[1, 1] *= 1.0 - self.rho
-        matriz = np.maximum(matriz, 0.0)
-        matriz /= matriz.sum()
+        matriz = self._matriz_marcadores(lh, la)
 
         return Prediccion(
             local=local,
@@ -544,6 +571,97 @@ class DixonColes:
             partidos_visitante=self.partidos_por_equipo.get(visitante, 0),
             emparejamientos=emparejamientos,
         )
+
+    # ------------------------------------------------------------ incertidumbre
+
+    def liberar_datos(self) -> None:
+        """Suelta los datos del ajuste (el backtest lo hace con cada modelo que
+        manda de un proceso a otro: son mucho mas pesados que los parametros)."""
+        self._problema = self._theta = self._covarianza_theta = None
+
+    def _covarianza_de_theta(self) -> np.ndarray:
+        """Covarianza aproximada de los parametros: inversa del Hessiano del
+        objetivo (menos log-verosimilitud ponderada + penalizacion) en el
+        optimo, con el Hessiano calculado por diferencias finitas del
+        gradiente analitico.
+
+        Es una aproximacion de Laplace y orientativa: los pesos temporales no
+        son frecuencias, la penalizacion actua como una priori y los parametros
+        pegados a sus limites no son normales. Sirve para ordenar la
+        incertidumbre (un equipo con pocos partidos, un recien ascendido), no
+        como intervalo exacto."""
+        if self._problema is None or self._theta is None:
+            raise RuntimeError("El modelo no conserva los datos del ajuste "
+                               "(se llamo a liberar_datos() o no esta ajustado).")
+        if self._covarianza_theta is None:
+            theta, problema, k = self._theta, self._problema, len(self._theta)
+            paso = 1e-5
+            hessiano = np.empty((k, k))
+            for c in range(k):
+                e = np.zeros(k)
+                e[c] = paso
+                hessiano[:, c] = (_objetivo_y_gradiente(theta + e, problema)[1]
+                                  - _objetivo_y_gradiente(theta - e, problema)[1]) / (2 * paso)
+            hessiano = 0.5 * (hessiano + hessiano.T)
+            self._covarianza_theta = np.linalg.pinv(hessiano)
+        return self._covarianza_theta
+
+    def incertidumbre(self, local: str, visitante: str, liga: str | None = None,
+                      ajuste_local: tuple[float, float] = (0.0, 0.0),
+                      ajuste_visitante: tuple[float, float] = (0.0, 0.0),
+                      nivel: float = 0.90, muestras: int = 400,
+                      semilla: int = 0) -> "Incertidumbre":
+        """Cuanto puede moverse la prediccion de un partido por la incertidumbre
+        de los parametros: desvio de log(lambda) de cada equipo, intervalo de
+        cada lambda y, muestreando los parametros de una normal con esa
+        covarianza, intervalo de cada probabilidad 1X2.
+
+        No incluye el azar del propio partido (eso ya esta en las
+        probabilidades), solo la incertidumbre sobre los parametros."""
+        cov = self._covarianza_de_theta()
+        n, n_ligas = self._problema.n, self._problema.n_ligas
+        i, j = self._idx(local), self._idx(visitante)
+        k = self._indice_liga[liga] if liga and liga in self._indice_liga else None
+
+        def combinacion(ataque: int, defensa: int, con_ventaja: bool) -> np.ndarray:
+            c = np.zeros(len(self._theta))
+            c[ataque] += 1.0
+            c[n + defensa] -= 1.0
+            if con_ventaja:
+                c[2 * n] += 1.0
+            if k is None:                    # promedio de las ligas, como `predecir`
+                c[2 * n + 2:2 * n + 2 + n_ligas] += 1.0 / n_ligas
+            else:
+                c[2 * n + 2 + k] += 1.0
+            return c
+
+        c_local = combinacion(i, j, True)
+        c_visita = combinacion(j, i, False)
+        C = np.vstack([c_local, c_visita])
+        cov_log = C @ cov @ C.T                         # covarianza de (log lh, log la)
+        lh, la = self.lambdas(local, visitante, liga)
+        lh *= float(np.exp(ajuste_local[0] - ajuste_visitante[1]))
+        la *= float(np.exp(ajuste_visitante[0] - ajuste_local[1]))
+
+        z = float(norm.ppf(0.5 + nivel / 2))
+        sd = np.sqrt(np.maximum(np.diag(cov_log), 0.0))
+        rng = np.random.default_rng(semilla)
+        log_l = rng.multivariate_normal(np.log([lh, la]), cov_log, size=muestras,
+                                        check_valid="ignore")
+        probs = np.array([self._probs_1x2(np.exp(a), np.exp(b)) for a, b in log_l])
+        bajo, alto = np.quantile(probs, [0.5 - nivel / 2, 0.5 + nivel / 2], axis=0)
+        return Incertidumbre(
+            nivel=nivel, sd_log_local=float(sd[0]), sd_log_visitante=float(sd[1]),
+            lambda_local=(lh * float(np.exp(-z * sd[0])), lh * float(np.exp(z * sd[0]))),
+            lambda_visitante=(la * float(np.exp(-z * sd[1])), la * float(np.exp(z * sd[1]))),
+            prob_local=(float(bajo[0]), float(alto[0])),
+            prob_empate=(float(bajo[1]), float(alto[1])),
+            prob_visitante=(float(bajo[2]), float(alto[2])),
+        )
+
+    def _probs_1x2(self, lh: float, la: float) -> np.ndarray:
+        m = self._matriz_marcadores(lh, la)
+        return np.array([np.tril(m, -1).sum(), np.trace(m), np.triu(m, 1).sum()])
 
     # ------------------------------------------------------------------ ratings
 
