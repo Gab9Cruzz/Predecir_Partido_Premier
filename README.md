@@ -33,7 +33,8 @@ League**, sobre una base de datos local en vez de descargar CSV en cada
 corrida.
 
 - La base (`BD_SQLITE/futbol_predicciones.db`) tiene Premier League y
-  Championship, 2000-2026: 23.950 partidos jugados, resultado completo.
+  Championship, de 2000/01 a la temporada en curso: 24.512 partidos jugados
+  al 15-nov-2026, resultado completo.
 - El modelo se entrena con **ambas** divisiones combinadas, pero solo
   predice y se valida sobre Premier League. Por qué Championship: sin su
   historial, un equipo recién ascendido llega cada temporada con cero
@@ -56,17 +57,21 @@ equipos               catálogo: nombre crudo del CSV, nombre corto oficial,
 partidos               fecha, temporada, liga (E0/E1), goles, equipos, fuente
 estadisticas_partido   tiros, tiros a puerta, corners, faltas, tarjetas
                        (posesión: columna lista, sin dato disponible todavía)
-cuotas_cierre          mercados 1x2 / over_under / hándicap asiático,
-                       formato largo (una fila por partido y mercado)
+cuotas_cierre          mercados 1x2 / over_under / hándicap asiático, pre-partido
+                       y de cierre, formato largo (una fila por partido y mercado)
 ```
+
+De dónde sale cada columna, qué casa de apuestas hay detrás de cada cuota y
+qué limitaciones tiene la fuente: [docs/datos.md](docs/datos.md).
 
 ### Scripts de mantenimiento (`BD_SQLITE/`)
 
 | script | para qué |
 |---|---|
 | `init_db.py` | crea el esquema (idempotente, `CREATE TABLE IF NOT EXISTS`) |
-| `cargar_datos.py` | descarga el histórico completo de football-data.co.uk (E0 + E1) y lo carga a la base. Reintentable: una fila con error no tira la temporada entera |
-| `actualizar_resultados.py` | trae la jornada más reciente y hace UPSERT — completa resultados de partidos que estaban pendientes, sin duplicar nada |
+| `cargar_datos.py` | descarga el histórico completo de football-data.co.uk (E0 + E1, de 2000/01 a la temporada en curso) y lo carga a la base. Se puede repetir: no duplica nada, y una fila con error no tira la temporada entera. `--desde 2024` y `--ligas E1` acotan la carga |
+| `actualizar_resultados.py` | sincroniza la temporada en curso de las dos ligas (la deduce de la fecha, no hay que tocar el script cada año) y los próximos partidos de Premier — completa resultados pendientes y mueve de fecha los aplazados, sin duplicar nada |
+| `ingesta.py` | lo que comparten los dos anteriores: descarga, lectura del CSV, cuotas y escritura en la base |
 | `equipos_premier.py` | catálogo de 44 equipos (nombre oficial, nombre corto, código) usado para normalizar nombres, tanto en la ingesta como al resolver lo que escribís en `predecir.py partido` |
 
 Los scripts de descarga manejan el caso de temporada todavía no publicada
@@ -74,10 +79,9 @@ Los scripts de descarga manejan el caso de temporada todavía no publicada
 404): lo detectan y avisan, no crashean.
 
 ```bash
-cd BD_SQLITE
-python init_db.py              # una vez, crea el esquema
-python cargar_datos.py         # carga histórico completo (tarda: 26 temporadas)
-python actualizar_resultados.py   # corré esto seguido: resultados Y próximos partidos
+python BD_SQLITE/init_db.py                # una vez, crea el esquema
+python BD_SQLITE/cargar_datos.py           # carga histórico completo (tarda: 27 temporadas x 2 ligas)
+python BD_SQLITE/actualizar_resultados.py  # corré esto seguido: resultados Y próximos partidos
 ```
 
 `actualizar_resultados.py` hace dos cosas cada vez que corre: trae los
@@ -95,8 +99,9 @@ base local.
 pip install -r requirements.txt
 ```
 
-`requests`, `numpy`, `scipy` para el modelo; `pandas` para los scripts de
-`BD_SQLITE/`. Sin API keys, sin `.env`, sin cuentas.
+`numpy` y `scipy` para el modelo; `requests` y `pandas` para los scripts de
+`BD_SQLITE/`; `pytest` solo para correr los tests. Sin API keys, sin `.env`,
+sin cuentas.
 
 ---
 
@@ -141,6 +146,40 @@ descontada la calidad de los rivales a los que se enfrentó cada equipo.
 python predecir.py backtest
 python predecir.py optimizar     # busca el mejor xi
 ```
+
+Para probar un cambio al modelo hay un protocolo fijo (ver
+[docs/experimentos.md](docs/experimentos.md)): se puntúan solo las temporadas
+de desarrollo, se guarda el detalle por partido y se compara contra la línea
+base con un intervalo de confianza.
+
+```bash
+python predecir.py backtest --protocolo dev --guardar resultados/base_dev.csv
+python predecir.py backtest --protocolo dev --comparar resultados/base_dev.csv
+```
+
+Las temporadas 2023/24 a 2025/26 quedan reservadas como hold-out para la
+evaluación final; `--protocolo holdout` pide una confirmación explícita.
+
+### Tests
+
+```bash
+python -m pytest
+```
+
+Corren en segundos, sin red y sin tocar la base real. Cubren el gradiente
+analítico contra diferencias finitas, la coherencia de las probabilidades, la
+conversión de cuotas y las métricas, la detección de ascendidos, la ingesta y
+—lo más importante— que el backtest nunca use datos de la fecha del partido o
+posteriores.
+
+### Seguimiento en vivo
+
+```bash
+python scripts/evaluar_seguimiento.py
+```
+
+Recalcula las métricas de las predicciones anotadas a mano en
+`datos/seguimiento_predicciones.csv`.
 
 ### Próximos partidos
 
@@ -247,8 +286,9 @@ programa lo marca y avisa. Ahí las predicciones son flojas.
 predecir.py                     interfaz de línea de comandos -- solo lee la base local
 BD_SQLITE/
   init_db.py                    crea el esquema
+  ingesta.py                    descarga, lectura de CSV y escritura (común a los dos de abajo)
   cargar_datos.py               ingesta histórica completa (E0 + E1)
-  actualizar_resultados.py      sincroniza resultados Y próximos partidos (UPSERT)
+  actualizar_resultados.py      sincroniza resultados Y próximos partidos
   equipos_premier.py            catálogo de equipos: nombre oficial/corto/código
   futbol_predicciones.db        la base en sí (no versionada, ver .gitignore)
 futbol/
@@ -257,8 +297,19 @@ futbol/
     bd_local.py                  lee BD_SQLITE/ y arma la lista de Partido para el modelo
   modelo/
     dixon_coles.py               el modelo: ajuste, predicción y ratings
+    ascenso.py                   detección de recién ascendidos
     mercado.py                   cuotas, probabilidades implícitas, Kelly, métricas
   backtest.py                   validación walk-forward y optimización de xi
+  evaluacion.py                 protocolo: calibración, ECE, intervalos bootstrap
+scripts/
+  evaluar_seguimiento.py        métricas de la hoja de seguimiento manual
+datos/
+  seguimiento_predicciones.csv  68 predicciones en vivo de 2026/27
+tests/                          pytest, sin red ni base real
+docs/
+  plan.md                       plan de mejoras por fases y decisiones tomadas
+  experimentos.md               línea base y resultado de cada experimento
+  datos.md                      de dónde sale cada dato
 ```
 
 No queda ningún módulo que descargue CSV en vivo dentro de `predecir.py`/
