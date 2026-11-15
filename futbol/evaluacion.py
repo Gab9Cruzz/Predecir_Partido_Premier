@@ -210,6 +210,41 @@ def _clave(fila: dict) -> tuple:
     return (str(fila["fecha"]), fila["local"], fila["visitante"])
 
 
+# Que significa "ocurrio" para cada mercado si/no del detalle del backtest.
+EVENTOS = {
+    "p_mas_15": lambda gl, gv: gl + gv > 1.5,
+    "p_mas_25": lambda gl, gv: gl + gv > 2.5,
+    "p_mas_35": lambda gl, gv: gl + gv > 3.5,
+    "p_ambos_marcan": lambda gl, gv: (gl > 0) & (gv > 0),
+    "p_local_menos_15": lambda gl, gv: gl - gv > 1.5,
+}
+
+
+def comparar_binario(detalle: list[dict], base: list[dict], columna: str) -> dict:
+    """Diferencia (detalle - base) de Brier y LogLoss en un mercado si/no, con
+    IC bootstrap pareado, sobre los partidos comunes."""
+    por_clave = {_clave(f): f for f in base}
+    pares = [(f, por_clave[_clave(f)]) for f in detalle
+             if _clave(f) in por_clave and f[columna] is not None
+             and por_clave[_clave(f)][columna] is not None]
+    if not pares:
+        raise ValueError("Las dos corridas no tienen ningun partido en comun.")
+    nuevos = [a for a, _ in pares]
+    y = EVENTOS[columna](_columna(nuevos, "goles_local"),
+                         _columna(nuevos, "goles_visitante")).astype(float)
+    p_nuevo = np.array([a[columna] for a, _ in pares])
+    p_base = np.array([b[columna] for _, b in pares])
+
+    def log_loss(p):
+        p = np.clip(p, 1e-12, 1 - 1e-12)
+        return -(y * np.log(p) + (1 - y) * np.log(1 - p))
+
+    return {"n": len(pares),
+            "Brier": ic_bootstrap((p_nuevo - y) ** 2 - (p_base - y) ** 2),
+            "LogLoss": ic_bootstrap(log_loss(p_nuevo) - log_loss(p_base)),
+            "ECE_nuevo": ece(p_nuevo, y), "ECE_base": ece(p_base, y)}
+
+
 # ---------------------------------------------------------------------- resumen
 
 def resumir(detalle: list[dict]) -> dict:
