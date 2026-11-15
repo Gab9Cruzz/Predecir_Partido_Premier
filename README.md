@@ -128,7 +128,9 @@ Opciones útiles:
 
 | opción | para qué |
 |---|---|
-| `--cuotas 1.95 3.90 3.60` | compara tus probabilidades con las del mercado y calcula el EV |
+| `--cuotas 1.95 3.90 3.60` | compara tus probabilidades con las del mercado y calcula el EV; avisa si discrepan 10 o más puntos |
+| `--detalle` | agrega los intervalos de incertidumbre de los parámetros (goles esperados y 1X2) |
+| `--modelo-base` | usa el modelo base original (ver §5) en lugar del final |
 | `--neutral` | campo neutral: reparte la ventaja de local |
 | `--json` | salida en JSON para usarla desde otro programa |
 
@@ -149,7 +151,8 @@ python predecir.py backtest
 python predecir.py optimizar     # busca el mejor xi
 ```
 
-Para probar un cambio al modelo hay un protocolo fijo (ver
+`backtest --procesos 4` reparte los reajustes entre procesos (mismo resultado,
+unas 3 veces más rápido). Para probar un cambio al modelo hay un protocolo fijo (ver
 [docs/experimentos.md](docs/experimentos.md)): se puntúan solo las temporadas
 de desarrollo, se guarda el detalle por partido y se compara contra la línea
 base con un intervalo de confianza.
@@ -226,53 +229,94 @@ goles_visita ~ Poisson(exp(mu + ataque_visitante - defensa_local))
 Como todos los equipos aparecen en la misma ecuación, la fuerza del rival
 queda descontada automáticamente. Encima de eso:
 
-1. **Corrección τ de Dixon–Coles.** Dos Poisson independientes subestiman
-   los 0-0 y 1-1 y sobreestiman los 1-0 y 0-1. El parámetro ρ corrige
-   exactamente esas cuatro casillas — donde más se juegan los empates.
-
-2. **Ponderación temporal.** Cada partido pesa
+1. **Ponderación temporal.** Cada partido pesa
    `exp(-xi · días_de_antigüedad)`. El valor por defecto (`xi = 0.0018`,
    semivida ≈ 385 días) salió de minimizar el RPS del backtest.
    Recalculable con `predecir.py optimizar`.
 
-3. **Regularización L2.** Encoge hacia la media a los equipos con pocos
-   partidos — un recién ascendido no se lleva un rating extremo por una
-   racha corta de 3 jornadas.
+2. **Regularización L2 separada en fuerza y estilo.** Encoge hacia la media
+   a los equipos con pocos partidos — un recién ascendido no se lleva un
+   rating extremo por una racha corta. Se penaliza por separado la *fuerza*
+   del equipo (ataque + defensa, casi libre: 0.5) y su *estilo* (ataque −
+   defensa, muy encogido: 16), porque en el backtest la diferencia entre el
+   ataque y la defensa de un equipo resultó ser en buena parte ruido.
 
-El ajuste usa gradiente analítico con L-BFGS-B: se ajusta en menos de una
-décima de segundo, lo que hace viable reajustar el modelo cientos de veces
-durante un backtest.
+3. **Corrección de recién ascendidos.** Un equipo en su primera temporada
+   de vuelta en la Premier rinde algo peor de lo que dice su rating de
+   Championship; se le aplica un ajuste fijo (ataque −0.043, defensa −0.063
+   en escala log).
 
-Referencia: Dixon, M.J. y Coles, S.G. (1997), *Modelling Association
+4. **Marcadores: Poisson bivariado.** Los goles de los dos equipos tienen una
+   covarianza pequeña (estimada después del ajuste), que reparte algo de
+   masa entre marcadores. Reemplaza a la corrección τ de Dixon–Coles en la
+   predicción (el ρ de τ sigue estimándose porque interviene en el ajuste).
+
+Qué se probó y **no** quedó: ventaja local variable por temporada o por
+equipo, nivel de goles dinámico, ρ dependiente de las λ, diagonal inflada,
+binomial negativa, tiros como segunda señal, calibración post-hoc y mezcla
+con el mercado. Todo con sus números en [docs/experimentos.md](docs/experimentos.md).
+
+El **modelo base** original (L2 clásico de 2.0 sobre ataque y defensa por
+separado, corrección τ) se reproduce con `--modelo-base` y es la referencia
+contra la que se mide todo lo demás.
+
+El ajuste usa gradiente analítico con L-BFGS-B: se ajusta en un segundo
+aproximadamente sobre 24.000 partidos, lo que hace viable reajustar el modelo
+cientos de veces durante un backtest.
+
+Referencias: Dixon, M.J. y Coles, S.G. (1997), *Modelling Association
 Football Scores and Inefficiencies in the Football Betting Market*, Applied
-Statistics 46(2), 265–280.
+Statistics 46(2), 265–280. Karlis, D. y Ntzoufras, I. (2003), *Analysis of
+sports data by using bivariate Poisson models*, The Statistician 52(3).
 
 ---
 
 ## 6. ¿Funciona? Resultados medidos
 
-Backtest walk-forward vía `bd_local.py` (Premier League + Championship
-2000-2026 para entrenar, solo Premier League puntuada: entrenar con las dos
-divisiones le da conectividad al grafo de partidos, pero el RPS solo tiene
-sentido medido sobre lo que efectivamente se predice — mezclarlas en la
-métrica final habría dado un número no comparable con nada):
+Backtest walk-forward (cada partido se predice con un modelo ajustado solo
+con partidos anteriores a su fecha, reajustado cada 7 días). Se entrena con
+Premier League + Championship y se puntúa solo Premier League. El historial
+se partió de antemano: **desarrollo** (2001/02 a 2022/23, donde se probó y se
+afinó todo) y **hold-out** (2023/24 a 2025/26, evaluado una sola vez al final,
+con la configuración ya congelada). Intervalos: bootstrap del 95%.
 
-| partidos evaluados | RPS modelo | RPS mercado | diferencia | acierto modelo | acierto mercado |
+| | partidos | RPS modelo base | RPS modelo final | RPS mercado | final − mercado |
 |---|---|---|---|---|---|
-| 9.368 | 0.1986 | 0.1942 | +0.0044 | 53.4% | 54.3% |
+| desarrollo | 8.318 (7.980 con cuota) | 0.1974 | 0.1971 | 0.1941 | +0.0029 [+0.0020, +0.0039] |
+| **hold-out** | **1.140** | **0.2027** | **0.2026** | **0.1955** | **+0.0071 [+0.0042, +0.0100]** |
 
-*RPS = Ranked Probability Score. Más bajo es mejor. El azar puro está en
-~0.235.*
+*RPS = Ranked Probability Score, más bajo es mejor; el azar puro da 0.237.
+"Mercado" son las probabilidades implícitas en las cuotas 1x2 pre-partido
+(método potencia). Contra las cuotas de cierre reales (disponibles desde
+2012/13) la distancia del hold-out es +0.0086 [+0.0054, +0.0118].*
 
-- **El modelo bate al azar con holgura.**
-- **Está bien calibrado**: cuando dice 30%, pasa aproximadamente el 30% de
-  las veces.
-- **Está a la altura del mercado, algo por detrás** (+0.0044 de RPS, -0.9
-  puntos de acierto). Es lo esperable: el mercado incorpora alineaciones,
-  lesiones y rotaciones que este modelo no ve. Es mejor que el resultado
-  del pipeline CSV anterior (+0.0079 de RPS sobre 6 temporadas) — esperable
-  también, porque ahora entrena con 26 temporadas y con la conectividad que
-  da Championship.
+Lo que dicen estos números:
+
+- **El modelo bate al azar con holgura, pero no al mercado, y no se le acerca
+  tanto como en desarrollo.** En desarrollo está a +0.003 de RPS; en el
+  hold-out, a +0.007, con intervalos que no incluyen el cero. La meta de
+  quedar a menos de +0.002 no se alcanzó.
+- **La mejora sobre el modelo base no se confirmó.** En desarrollo, las
+  correcciones aceptadas (regularización separada y Poisson bivariado) daban
+  −0.0003 de RPS [−0.0005, −0.0000]. En el hold-out, −0.0002 [−0.0008, +0.0005]:
+  sin diferencia demostrable. Los hiperparámetros se habían elegido sobre las
+  mismas temporadas en que se medían, así que era lo esperable.
+- **Calibración.** En desarrollo está bien calibrado (ECE 1X2 0.008; empate
+  predicho ≈ 24,5%, real 24,7%). En el hold-out hay dos desvíos que se repiten
+  en el modelo base y en el final: subestima los goles (predice 56,0% de más de
+  2.5 y pasa el 58,8%; 54,5% de ambos marcan contra 58,3%) y subestima los
+  empates (22,4% predicho contra 24,5% real). Es un cambio de las propias
+  temporadas más que un defecto estructural: en desarrollo no aparecía.
+- **Mezclar el modelo con el mercado no ayuda.** El peso óptimo del modelo
+  es ≈ 0.14 en desarrollo y ≈ 0.07 en el hold-out (≈ 0 contra la cuota de
+  cierre); la mezcla no le gana al mercado.
+- **La evidencia en vivo (68 partidos de 2026/27) es demasiado corta para
+  concluir nada:** el RPS del modelo fue 0.1996 y el del mercado 0.2010, con un
+  intervalo de la diferencia de −0.011 a +0.008.
+
+Todos los experimentos (aceptados y rechazados), con su tabla de
+resultados, están en [docs/experimentos.md](docs/experimentos.md); el informe
+completo del hold-out, en [docs/holdout_final.md](docs/holdout_final.md).
 
 ---
 
@@ -281,18 +325,31 @@ métrica final habría dado un número no comparable con nada):
 **No sirve para ganar dinero apostando.** El modelo pierde contra el
 mercado de forma sistemática (ver §6), y encima hay que pagar el margen de
 la casa. Cualquier discrepancia grande entre el modelo y las cuotas es
-mucho más probable que sea un error del modelo que una oportunidad real.
+mucho más probable que sea un error del modelo que una oportunidad real: en
+el backtest, cuando discrepan 10 o más puntos, el mercado acierta más el 61%
+de las veces (62% desde 15 puntos). Por eso `proximos` muestra directamente la
+probabilidad del mercado cuando hay cuotas, y avisa de la discrepancia.
 
 **Lo que el modelo no ve:** alineaciones, lesiones, sanciones, si el equipo
 tiene partido de Champions o de copa entre semana, cambios de entrenador,
 si el partido no vale nada porque ya está todo decidido, y el clima. Todo
-eso sí lo ve el mercado, y por eso gana. La idea a futuro es capturar esto
-como *feature* de rotación/fatiga en una capa de ML (no cubierta todavía),
-no meterlo como partidos de entrenamiento adicionales.
+eso sí lo ve el mercado, y por eso gana. Los intentos de mejorar el modelo
+solo con resultados y tiros no cerraron la brecha (ver
+[docs/experimentos.md](docs/experimentos.md)): lo que falta es información, no
+una forma funcional mejor.
+
+**La brecha con el mercado no es estable.** Se midió +0.003 en 22 temporadas y
++0.007 en las tres últimas. No hay motivo para esperar que se achique sola.
 
 **Equipos con pocos partidos.** Un recién ascendido tiene el rating muy
 encogido hacia la media (la regularización lo hace a propósito); el
-programa lo marca y avisa. Ahí las predicciones son flojas.
+programa lo marca y avisa. Con `--detalle` se ve cuánto se mueve la
+predicción por la incertidumbre de los parámetros (intervalos orientativos,
+aproximación de Laplace sobre el Hessiano).
+
+**Muestras chicas.** Un par de decenas de partidos no permiten distinguir una
+mejora de la suerte; `predecir.py evaluar` muestra los intervalos para que se
+vea.
 
 ---
 
@@ -317,10 +374,17 @@ futbol/
     mercado.py                   cuotas, probabilidades implícitas, Kelly, métricas
   backtest.py                   validación walk-forward y optimización de xi
   evaluacion.py                 protocolo: calibración, ECE, intervalos bootstrap
+  calibracion.py                temperatura / Platt / isotónica, walk-forward (no se adoptó)
+  combinacion.py                mezcla modelo + mercado, walk-forward (no se adoptó)
+  salida.py                     top-3 de marcadores, goles totales, avisos de discrepancia
   registro.py                   tabla `predicciones`: registrar y evaluar en vivo
 scripts/
   evaluar_seguimiento.py        métricas de la hoja de seguimiento manual
   importar_seguimiento.py       importa esa hoja a la tabla `predicciones`
+  barrido.py                    barrido de hiperparámetros solo sobre desarrollo
+  analizar_postproceso.py       calibración y mezcla con el mercado sobre un backtest
+  estimar_ascenso.py            reestima la corrección de ascendidos con desarrollo
+  evaluacion_final.py           evaluación del hold-out, una sola vez (con candado)
 datos/
   seguimiento_predicciones.csv  68 predicciones en vivo de 2026/27
 tests/                          pytest, sin red ni base real
@@ -328,6 +392,7 @@ docs/
   plan.md                       plan de mejoras por fases y decisiones tomadas
   experimentos.md               línea base y resultado de cada experimento
   datos.md                      de dónde sale cada dato
+  holdout_final.md              informe de la evaluación final del hold-out
 ```
 
 No queda ningún módulo que descargue CSV en vivo dentro de `predecir.py`/

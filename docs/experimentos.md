@@ -429,3 +429,72 @@ Ninguna de las correcciones se adopta; no entran en `predecir.py`.
 Brier del mercado 0.2445 contra 0.2463 del modelo final (ECE 0.005 contra
 0.017). Es la mayor distancia que queda entre el modelo y el mercado en
 términos de calibración.
+
+## Evaluación final en el hold-out (2023/24 a 2025/26)
+
+Hecha **una sola vez**, con la configuración de la fila 13 congelada de
+antemano (`scripts/evaluacion_final.py`; informe completo en
+[holdout_final.md](holdout_final.md)). 1.140 partidos, todos con cuota.
+
+| | RPS | LogLoss | Brier | acierto | ECE 1X2 |
+|---|---|---|---|---|---|
+| modelo base | 0.2027 | 0.9875 | 0.5887 | 52,2% | 0.0132 |
+| **modelo final** | **0.2026** | 0.9869 | 0.5886 | 52,2% | 0.0177 |
+| mercado, cuota pre-partido | 0.1955 | 0.9654 | 0.5744 | 54,0% | 0.0144 |
+| mercado, cuota de cierre | 0.1940 | 0.9603 | 0.5704 | 54,7% | 0.0084 |
+| azar | 0.2370 | 1.0986 | 0.6667 | — | — |
+
+| comparación | RPS | LogLoss | Brier |
+|---|---|---|---|
+| final − base | −0.0002 [−0.0008, +0.0005] | −0.0005 [−0.0027, +0.0017] | −0.0001 [−0.0015, +0.0014] |
+| final − mercado pre-partido | +0.0071 [+0.0042, +0.0100] | +0.0215 [+0.0126, +0.0306] | +0.0142 [+0.0080, +0.0205] |
+| final − mercado de cierre | +0.0086 [+0.0054, +0.0118] | +0.0266 [+0.0166, +0.0367] | +0.0182 [+0.0113, +0.0251] |
+| base − mercado pre-partido | +0.0072 [+0.0043, +0.0102] | | |
+
+Por temporada (RPS): 2023/24 base 0.1896, final 0.1882, mercado 0.1832;
+2024/25 base 0.2060, final 0.2056, mercado 0.1975; 2025/26 base 0.2126, final
+0.2139, mercado 0.2060. La mejora sobre la base cambia de signo según la
+temporada.
+
+**Resultado.**
+
+1. **La mejora de desarrollo no se confirmó.** −0.0002 de RPS con un intervalo
+   que incluye cero (en desarrollo era −0.0003 con un intervalo que no lo
+   incluía). Como se anticipó al cerrar la fila 13, los valores elegidos mirando
+   las mismas temporadas inflaban el efecto. La configuración final no es peor
+   que la base, y tampoco se puede decir que sea mejor.
+2. **La brecha con el mercado es más grande que en desarrollo**: +0.0071
+   [+0.0042, +0.0100] contra +0.0029. La meta de quedar a menos de +0.002 **no se
+   alcanzó**. La base está igual de lejos (+0.0072), de modo que no es un efecto
+   de las correcciones: el modelo (y el mercado) rinden distinto en estas
+   temporadas; el mercado se separó más.
+3. **Calibración.** Dos desvíos presentes en el modelo base y en el final: los
+   goles se subestiman (más de 2.5: predicho 56,0%, real 58,8%; ambos marcan:
+   54,5% contra 58,3%, ECE 0.0425) y los empates también (22,4% contra 24,5%).
+   En desarrollo ninguno aparecía. El Poisson bivariado reparte algo mejor los
+   marcadores pero no corrige el nivel.
+4. **Calibrar o mezclar con el mercado no habría ayudado**: la temperatura
+   empeora el ECE (0.0177 → 0.0201); Platt baja el ECE de +2.5 goles (0.031 →
+   0.027) sin mover el Brier de forma demostrable; el peso del modelo en la
+   mezcla con el mercado es 0.075 (−0.002 contra el cierre) y la mezcla es peor
+   que el mercado solo (+0.0004 [+0.0000, +0.0007]).
+
+## Qué hipótesis de partida quedaron confirmadas
+
+| hipótesis | veredicto | dónde |
+|---|---|---|
+| 1. El empate está infravalorado | Descartada en desarrollo (24,9% predicho, 24,7% real; plano por tramos). En el hold-out hay una subestimación de ~2 puntos (22,4 contra 24,5), pero es la misma en el modelo base y en todas las variantes de empate probadas; ninguna la corrige | exp. 6–8 |
+| 2. Goles y ventaja local sobreestimados | Descartada: el sesgo medio de goles es ~0 en desarrollo y de signo contrario en el hold-out (se subestiman); la ventaja local variable no mejora | exp. 3–5 |
+| 3. Mala calibración en los extremos | Confirmada en desarrollo y corregida en parte por la regularización separada (ECE 0.0112 → 0.0078); en el hold-out el ECE 1X2 del modelo final (0.0177) es peor que el del base (0.0132) | exp. 2 |
+
+## Lo que se aprendió
+
+* El modelo Dixon–Coles ya está cerca de lo que se puede sacar de resultados y
+  tiros: ninguna variante estructural (ventaja, nivel de goles, empate,
+  sobredispersión, tiros) mejoró de forma sustancial. Lo único que se movió algo
+  fue encoger más la diferencia entre ataque y defensa.
+* La distancia con el mercado se explica por información que el modelo no tiene
+  (alineaciones, lesiones, calendario); con las señales disponibles no hay
+  nada que sumar al mercado (peso del modelo ≈ 0.07 en la mezcla).
+* Medir en hold-out importó: la mejora de desarrollo (−0.0003) no se sostuvo, y
+  la distancia con el mercado era más del doble que la medida en desarrollo.

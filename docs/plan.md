@@ -6,7 +6,9 @@ el seguimiento en vivo en algo automático y auditable. La meta realista es
 acercarse al mercado (diferencia de RPS menor que +0.002), no superarlo.
 
 Punto de partida, en desarrollo: RPS 0.1974; +0.0032 contra el mercado
-pre-partido (IC 95% [+0.0022, +0.0042]). El detalle y los resultados de cada
+pre-partido (IC 95% [+0.0022, +0.0042]). Resultado final en el hold-out:
+RPS 0.2026, +0.0071 [+0.0042, +0.0100] contra el mercado; la meta (< +0.002) no se
+alcanzó. Ver [holdout_final.md](holdout_final.md). El detalle y los resultados de cada
 experimento están en [experimentos.md](experimentos.md); el origen de los datos,
 en [datos.md](datos.md).
 
@@ -57,7 +59,7 @@ diagnóstico).
   por versión del modelo, contra el mercado). Reemplaza la hoja de cálculo.
 - Script que importa las 68 predicciones de la hoja a esa tabla.
 
-### Fase 2 — Mejoras del modelo (cada una contra la línea base)
+### Fase 2 — Mejoras del modelo (cada una contra la línea base) · hecha
 
 Orden propuesto. El primer punto no estaba en el pedido original: se antepone
 porque ataca lo único que el backtest sí muestra roto.
@@ -77,7 +79,7 @@ Expectativa honesta: de los puntos 3 y 4 se espera poco, porque en desarrollo
 el empate ya está bien calibrado y la distribución de goles totales ajusta
 bien. Se prueban igual y se documenta lo que salga.
 
-### Fase 3 — Combinación con el mercado y calibración
+### Fase 3 — Combinación con el mercado y calibración · hecha, nada adoptado
 
 - Stacking walk-forward entre modelo y mercado (1x2). Si el peso óptimo del
   modelo es ~0, se reporta así. Un diagnóstico preliminar en muestra apunta a
@@ -88,14 +90,14 @@ bien. Se prueban igual y se documenta lo que salga.
   intervalo que cruza el cero: se espera más de arreglar la estructura (Fase 2)
   que de recalibrar al final.
 
-### Fase 4 — Salida más útil
+### Fase 4 — Salida más útil · hecha
 
 - Top-3 de marcadores con probabilidad acumulada y distribución de goles
   totales.
 - Intervalos de incertidumbre de las λ, visibles con `--detalle`.
 - Avisos más claros cuando modelo y mercado discrepan mucho.
 
-### Fase 5 — Cierre
+### Fase 5 — Cierre · hecha
 
 - Evaluación final, una sola vez, en el hold-out, contra la línea base y el
   mercado, con intervalo de confianza.
@@ -122,3 +124,15 @@ bien. Se prueban igual y se documenta lo que salga.
   versiones del modelo, sí la lectura de la distancia al mercado.
 - **Pendiente menor**: 28 clubes sin código en `equipos_premier.py` (ver
   `datos.md`).
+
+## Resultado del plan
+
+* Fase 1: registro automático y `evaluar`, funcionando; las 68 predicciones de
+  la hoja manual están importadas.
+* Fase 2: 15 experimentos; aceptados con reservas la regularización separada y
+  el Poisson bivariado (fila 13), rechazados el resto (ramas `rechazado/*`).
+* Fase 3: calibración post-hoc y mezcla con el mercado, rechazadas.
+* Fase 4: top-3 de marcadores, distribución de goles totales, intervalos de
+  incertidumbre (`--detalle`) y avisos de discrepancia con el mercado.
+* Fase 5: hold-out evaluado una vez. La mejora de desarrollo no se confirmó y
+  la brecha con el mercado es mayor (+0.0071). README y `experimentos.md` al día.
