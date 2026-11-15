@@ -44,6 +44,8 @@ probabilidades 1X2 juntas.
 | 6 | ρ de Dixon–Coles dependiente de los goles esperados | 8.318 | 0.19776 \* | −0.00000 [−0.00006, +0.00006] \* | 0.9744 | — | **rechazado** | Sin efecto |
 | 7 | Diagonal inflada (Karlis y Ntzoufras) | 8.318 | 0.19783 \* | +0.00007 [+0.00001, +0.00013] \* | 0.9746 | — | **rechazado** | Empeora |
 | 8 | **Poisson bivariado con covarianza** (sin hiperparámetros: se estima sola) | 8.318 | 0.19733 | −0.00010 [−0.00016, −0.00004] | 0.9731 | 0.0099 | **aceptado**, aún no es el valor por defecto | Mejora mínima pero el intervalo no cruza el cero. LogLoss y Brier no se separan de la base (los intervalos cruzan el cero) |
+| 9 | Binomial negativa en lugar de Poisson (sobredispersión) | 8.318 | 0.19776 \* | +0.00000 [+0.00000, +0.00000] \* | 0.9744 | — | **rechazado** | La sobredispersión estimada es la mínima permitida (α = 0.0001): los goles son Poisson dados los λ |
+| 10 | Ratings con tiros: xG proxy mezclado con los goles (peso 0.9 en goles) | 8.318 | 0.19768 \* | −0.00008 [−0.00018, +0.00002] \* | 0.9742 | — | **rechazado** | No se separa del ruido; con más peso al proxy empeora (+0.0015 con 0.25) |
 
 ## Línea base en detalle (fila 1)
 
@@ -262,3 +264,46 @@ otras palabras: la hipótesis 1 (el empate está infravalorado) **queda
 descartada**; la covarianza solo redistribuye algo de masa entre marcadores
 sin cambiar la probabilidad de empate. El código de 6 y 7 quedó archivado en
 la rama local `rechazado/exp6-empate-rho-lambda-diagonal`.
+
+## Experimento 9 — sobredispersión (rechazado)
+
+**Diagnóstico previo.** Con el método de momentos, el parámetro de
+sobredispersión de los goles dados los λ del modelo (varianza = λ + α·λ²) es
+α = −0.007 ± 0.023 para el local y +0.016 ± 0.030 para el visitante: compatible
+con cero. La razón varianza/media es 0.99 y 1.02. La distribución de goles
+totales del modelo tampoco se aparta de la real (P(0 goles) 7,3% contra 7,7%;
+P(5 o más) 13,7% contra 13,4%).
+
+**Prueba.** Binomial negativa para los goles de cada equipo, con α estimado por
+máxima verosimilitud en una segunda etapa. Salió α = 0.0001, el límite inferior
+permitido, es decir un Poisson, y el RPS es idéntico al de la base
+(+0.00000, ee 0.00000). **Rechazado.** La mezcla de λ distintas entre partidos
+ya produce la sobredispersión marginal que se ve en los datos; condicionada a
+los λ no queda nada. El Weibull count no se probó: sirve sobre todo para
+subdispersión, y α estimado es compatible con cero hacia los dos lados.
+Archivado en `rechazado/exp9-binomial-negativa`.
+
+## Experimento 10 — tiros como segunda señal (rechazado)
+
+**Cobertura.** Los tiros y tiros a puerta están en el 99,99% de los 24.512
+partidos (falta uno de Championship), en todas las temporadas, también en las
+antiguas.
+
+**Idea.** Los goles son una señal ruidosa de la calidad; los tiros a puerta
+dan más información por partido. En la verosimilitud Poisson los goles entran
+linealmente, así que se puede mezclar directamente: `y_obj = α·goles +
+(1 − α)·xG_proxy`, con el proxy estimado en cada ajuste (solo con los partidos
+de entrenamiento) por regresión de los goles sobre los tiros a puerta y los
+demás tiros, por separado para local y visitante, y reescalado para conservar
+la media. (Con un único juego de coeficientes el proxy del local salía en 1.81
+goles contra 1.48 reales y habría sesgado la ventaja local.) La correlación
+del proxy con los goles es 0.43 (local) y 0.44 (visitante).
+
+| peso en los goles (α) | 0.9 | 0.75 | 0.5 | 0.25 |
+|---|---|---|---|---|
+| ΔRPS contra la base (ee) | −0.00008 (0.00005) | −0.00005 (0.00014) | +0.00045 (0.00028) | +0.00150 (0.00042) |
+
+**Decisión: rechazado.** Con poco peso al proxy no se separa del ruido y con
+más peso empeora de forma clara: los tiros no aportan información por encima de
+los goles para predecir resultados. Archivado en
+`rechazado/exp10-xg-proxy-tiros`.
