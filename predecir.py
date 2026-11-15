@@ -30,6 +30,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent / "BD_SQLITE"))
 import equipos_premier  # noqa: E402
 
+from futbol import evaluacion
 from futbol.backtest import ejecutar as ejecutar_backtest, optimizar_xi
 from futbol.fuentes import bd_local
 from futbol.fuentes.base import equipos_de
@@ -234,8 +235,13 @@ def cmd_partido(args) -> None:
             "prob_local": pred.prob_local,
             "prob_empate": pred.prob_empate,
             "prob_visitante": pred.prob_visitante,
+            "mas_de_1_5": pred.prob_mas_de(1.5),
             "mas_de_2_5": pred.prob_mas_de(2.5),
+            "mas_de_3_5": pred.prob_mas_de(3.5),
             "ambos_marcan": pred.prob_ambos_marcan,
+            "local_menos_1_5": pred.prob_handicap_asiatico(-1.5),
+            "doble_oportunidad_1x": pred.prob_local_o_empate,
+            "doble_oportunidad_x2": pred.prob_visitante_o_empate,
             "marcadores": pred.marcadores_probables[:5],
         }, indent=2, ensure_ascii=False))
         return
@@ -330,23 +336,50 @@ def cmd_proximos(args) -> None:
 
 
 def cmd_backtest(args) -> None:
+    if args.protocolo == "holdout" and not args.confirmar_holdout:
+        print("\nEl hold-out (2023/24 a 2025/26) se evalua UNA sola vez, al final, con la")
+        print("configuracion ya elegida en desarrollo. Mirarlo antes lo contamina.")
+        print("Si de verdad toca, repite el comando agregando --confirmar-holdout.\n")
+        sys.exit(2)
+
     partidos = bd_local.cargar_para_ajuste()
+    temporadas = None
+    if args.protocolo:
+        temporadas = evaluacion.temporadas_del_protocolo(
+            args.protocolo, {p.temporada for p in partidos})
+
     print(f"\nBacktest walk-forward sobre {len(partidos)} partidos cargados "
           f"({partidos[0].fecha} -> {partidos[-1].fecha})")
     print("Se entrena con Premier League + Championship (conectividad), pero "
           "solo se puntua Premier League -- es la unica liga que se predice.")
     print(f"xi={args.xi}  regularizacion={args.regularizacion}  "
           f"reajuste cada {args.refit} dias  "
-          f"correccion de ascenso={CORRECCION_ASCENSO}\n")
+          f"correccion de ascenso={CORRECCION_ASCENSO}")
+    if temporadas is not None:
+        nombre = "desarrollo" if args.protocolo == "dev" else "HOLD-OUT"
+        print(f"Protocolo: {nombre} -- se puntuan las temporadas "
+              f"{min(temporadas)} a {max(temporadas)}")
+    print()
     resultado = ejecutar_backtest(
         partidos, xi=args.xi, regularizacion=args.regularizacion,
         dias_minimos=args.dias_minimos, refit_cada_dias=args.refit,
         umbral_ev=args.umbral_ev, evaluar_ligas={LIGA_PREDICCION},
-        correccion_ascenso=CORRECCION_ASCENSO,
+        correccion_ascenso=CORRECCION_ASCENSO, evaluar_temporadas=temporadas,
     )
     print()
     print(resultado.texto())
     print()
+
+    if args.guardar:
+        evaluacion.guardar_detalle(resultado.detalle, args.guardar)
+        print(f"Detalle por partido guardado en {args.guardar}\n")
+
+    if args.protocolo or args.comparar:
+        base = evaluacion.cargar_detalle(args.comparar) if args.comparar else None
+        print(BARRA)
+        print(evaluacion.informe(resultado.detalle, base=base,
+                                 titulo="Informe del protocolo de evaluacion"))
+        print()
 
 
 def cmd_optimizar(args) -> None:
@@ -413,6 +446,18 @@ def construir_parser() -> argparse.ArgumentParser:
                     help="cada cuantos dias se reajusta el modelo")
     sp.add_argument("--umbral-ev", type=float, default=0.05, dest="umbral_ev",
                     help="EV minimo para simular una apuesta")
+    sp.add_argument("--protocolo", choices=("dev", "holdout"),
+                    help="puntua solo una parte del historico: 'dev' (hasta "
+                         "2022/23, para probar cambios) u 'holdout' (2023/24 a "
+                         "2025/26, solo para la evaluacion final). Agrega el "
+                         "informe con calibracion e intervalos de confianza")
+    sp.add_argument("--confirmar-holdout", action="store_true", dest="confirmar_holdout",
+                    help="obligatorio junto a --protocolo holdout")
+    sp.add_argument("--guardar", metavar="CSV",
+                    help="guarda el detalle por partido (para comparar corridas)")
+    sp.add_argument("--comparar", metavar="CSV",
+                    help="compara contra un detalle guardado antes: diferencia "
+                         "de RPS/LogLoss/Brier con IC bootstrap del 95%%")
     sp.set_defaults(func=cmd_backtest)
 
     sp = con_hiperparametros(sub.add_parser("optimizar", help="busca el mejor xi"))

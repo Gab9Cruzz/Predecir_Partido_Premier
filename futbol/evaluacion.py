@@ -1,0 +1,401 @@
+"""Protocolo de evaluacion: como se decide si un cambio mejora el modelo.
+
+El backtest (futbol/backtest.py) produce una fila por partido evaluado -- el
+"detalle" -- con lo que el modelo predijo, lo que dijo el mercado y lo que
+paso. Este modulo convierte ese detalle en un veredicto:
+
+* RPS, LogLoss y Brier del modelo, del mercado y del azar.
+* Calibracion por tramos y ECE para 1X2, mas de 2.5 goles y ambos marcan.
+* Intervalo de confianza bootstrap de la diferencia contra otra corrida
+  (la linea base). Un cambio cuyo intervalo cruza el cero NO es una mejora.
+
+Reparto de temporadas (fijo, no se toca)
+----------------------------------------
+desarrollo  todo hasta 2022/23 inclusive. Aca se prueba y se ajusta todo.
+hold-out    2023/24, 2024/25 y 2025/26. Se evalua UNA sola vez, al final,
+            con la configuracion ya elegida. Mirarlo antes lo contamina:
+            dejaria de medir como rinde el modelo en datos que no vio.
+
+La temporada en curso no pertenece a ninguno de los dos: es la evidencia en
+vivo, que se sigue con `predecir.py evaluar`.
+"""
+
+from __future__ import annotations
+
+import csv
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+
+ULTIMA_TEMPORADA_DESARROLLO = "2022/2023"
+TEMPORADAS_HOLDOUT = ("2023/2024", "2024/2025", "2025/2026")
+
+N_REMUESTREOS = 10_000
+SEMILLA_BOOTSTRAP = 20261115
+
+# Columnas del detalle, en el orden en que se guardan a CSV.
+COLUMNAS_DETALLE = (
+    "fecha", "temporada", "local", "visitante", "goles_local", "goles_visitante",
+    "datos_hasta", "xg_local", "xg_visitante",
+    "p_local", "p_empate", "p_visitante",
+    "p_mas_15", "p_mas_25", "p_mas_35", "p_ambos_marcan", "p_local_menos_15",
+    "marcador_top",
+    "m_local", "m_empate", "m_visitante",       # mercado 1x2 pre-partido
+    "c_local", "c_empate", "c_visitante",       # mercado 1x2 de cierre
+    "m_mas_25",                                 # mercado mas de 2.5 goles
+)
+_COLUMNAS_TEXTO = {"fecha", "temporada", "local", "visitante", "datos_hasta", "marcador_top"}
+_COLUMNAS_ENTERAS = {"goles_local", "goles_visitante"}
+
+
+def temporadas_del_protocolo(protocolo: str, disponibles: set[str]) -> set[str]:
+    """Temporadas que se puntuan en cada parte del protocolo."""
+    if protocolo == "dev":
+        return {t for t in disponibles if t <= ULTIMA_TEMPORADA_DESARROLLO}
+    if protocolo == "holdout":
+        return set(TEMPORADAS_HOLDOUT) & disponibles
+    raise ValueError(f"Protocolo desconocido: {protocolo!r} (usa 'dev' o 'holdout').")
+
+
+# ---------------------------------------------------------- metricas por partido
+
+def rps_por_partido(probs: np.ndarray, reales: np.ndarray) -> np.ndarray:
+    """RPS de cada partido (el RPS habitual es la media de este vector)."""
+    acum_p = np.cumsum(probs[:, :-1], axis=1)
+    acum_r = np.cumsum(reales[:, :-1], axis=1)
+    return ((acum_p - acum_r) ** 2).sum(axis=1) / (probs.shape[1] - 1)
+
+
+def logloss_por_partido(probs: np.ndarray, reales: np.ndarray,
+                        eps: float = 1e-15) -> np.ndarray:
+    return -np.log(np.clip((probs * reales).sum(axis=1), eps, 1.0))
+
+
+def brier_por_partido(probs: np.ndarray, reales: np.ndarray) -> np.ndarray:
+    return ((probs - reales) ** 2).sum(axis=1)
+
+
+METRICAS = {
+    "RPS": rps_por_partido,
+    "LogLoss": logloss_por_partido,
+    "Brier": brier_por_partido,
+}
+
+
+# ------------------------------------------------------------------ calibracion
+
+def tabla_calibracion(p: np.ndarray, y: np.ndarray, n_tramos: int = 10,
+                      minimo: int = 20) -> list[dict]:
+    """Agrupa las probabilidades predichas en tramos iguales de [0, 1] y
+    compara cada tramo con la frecuencia real. Los tramos con menos de
+    `minimo` casos se omiten: su frecuencia observada es puro ruido."""
+    p = np.asarray(p, dtype=float).ravel()
+    y = np.asarray(y, dtype=float).ravel()
+    tramo = np.minimum((p * n_tramos).astype(int), n_tramos - 1)
+    salida = []
+    for i in range(n_tramos):
+        mask = tramo == i
+        if mask.sum() < minimo:
+            continue
+        salida.append({
+            "rango": f"{i / n_tramos:.0%}-{(i + 1) / n_tramos:.0%}",
+            "n": int(mask.sum()),
+            "predicho": float(p[mask].mean()),
+            "observado": float(y[mask].mean()),
+        })
+    return salida
+
+
+def ece(p: np.ndarray, y: np.ndarray, n_tramos: int = 10) -> float:
+    """Error de calibracion esperado: media, ponderada por el tamano de cada
+    tramo, de |predicho - observado|. 0 = calibracion perfecta."""
+    p = np.asarray(p, dtype=float).ravel()
+    y = np.asarray(y, dtype=float).ravel()
+    if p.size == 0:
+        return float("nan")
+    tramo = np.minimum((p * n_tramos).astype(int), n_tramos - 1)
+    total = 0.0
+    for i in range(n_tramos):
+        mask = tramo == i
+        if mask.any():
+            total += mask.mean() * abs(p[mask].mean() - y[mask].mean())
+    return float(total)
+
+
+# -------------------------------------------------------------------- bootstrap
+
+def ic_bootstrap(valores: np.ndarray, n_remuestreos: int = N_REMUESTREOS,
+                 semilla: int = SEMILLA_BOOTSTRAP,
+                 confianza: float = 0.95) -> tuple[float, float, float]:
+    """(media, limite inferior, limite superior) de la media de `valores`.
+
+    Bootstrap por percentiles, remuestreando partidos con reposicion. Para
+    comparar dos modelos se le pasa la diferencia partido a partido (pareada):
+    asi el ruido comun a los dos -- un partido dificil lo es para ambos -- se
+    cancela y el intervalo mide solo la diferencia entre ellos.
+    """
+    valores = np.asarray(valores, dtype=float)
+    n = valores.size
+    if n == 0:
+        return float("nan"), float("nan"), float("nan")
+    rng = np.random.default_rng(semilla)
+    medias = np.empty(n_remuestreos)
+    lote = max(1, min(n_remuestreos, 2_000_000 // n))  # acota la memoria
+    for inicio in range(0, n_remuestreos, lote):
+        k = min(lote, n_remuestreos - inicio)
+        indices = rng.integers(0, n, size=(k, n))
+        medias[inicio:inicio + k] = valores[indices].mean(axis=1)
+    cola = (1.0 - confianza) / 2
+    lo, hi = np.quantile(medias, [cola, 1.0 - cola])
+    return float(valores.mean()), float(lo), float(hi)
+
+
+# ---------------------------------------------------------------------- detalle
+
+def guardar_detalle(detalle: list[dict], ruta: str | Path) -> None:
+    """Guarda el detalle del backtest a CSV, una fila por partido evaluado."""
+    ruta = Path(ruta)
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    with ruta.open("w", newline="", encoding="utf-8") as f:
+        escritor = csv.DictWriter(f, fieldnames=COLUMNAS_DETALLE)
+        escritor.writeheader()
+        for fila in detalle:
+            escritor.writerow({
+                c: ("" if fila.get(c) is None else
+                    repr(float(fila[c])) if isinstance(fila[c], float) else fila[c])
+                for c in COLUMNAS_DETALLE
+            })
+
+
+def cargar_detalle(ruta: str | Path) -> list[dict]:
+    """Inversa de `guardar_detalle`."""
+    detalle = []
+    with Path(ruta).open(newline="", encoding="utf-8") as f:
+        for fila in csv.DictReader(f):
+            limpia: dict = {}
+            for columna, valor in fila.items():
+                if columna in _COLUMNAS_TEXTO:
+                    limpia[columna] = valor
+                elif valor == "":
+                    limpia[columna] = None
+                elif columna in _COLUMNAS_ENTERAS:
+                    limpia[columna] = int(valor)
+                else:
+                    limpia[columna] = float(valor)
+            limpia["fecha"] = date.fromisoformat(limpia["fecha"])
+            detalle.append(limpia)
+    return detalle
+
+
+def _columna(detalle: list[dict], nombre: str) -> np.ndarray:
+    return np.array([np.nan if f[nombre] is None else f[nombre] for f in detalle],
+                    dtype=float)
+
+
+def _trio(detalle: list[dict], prefijo: str) -> np.ndarray:
+    return np.column_stack([_columna(detalle, f"{prefijo}_{k}")
+                            for k in ("local", "empate", "visitante")])
+
+
+def _reales(detalle: list[dict]) -> np.ndarray:
+    """One-hot local/empate/visitante del resultado real."""
+    gl = _columna(detalle, "goles_local")
+    gv = _columna(detalle, "goles_visitante")
+    clase = np.where(gl > gv, 0, np.where(gl == gv, 1, 2))
+    return np.eye(3)[clase]
+
+
+def _clave(fila: dict) -> tuple:
+    return (str(fila["fecha"]), fila["local"], fila["visitante"])
+
+
+# ---------------------------------------------------------------------- resumen
+
+def resumir(detalle: list[dict]) -> dict:
+    """Todas las metricas del protocolo para un detalle, como diccionario.
+
+    Las comparaciones con el mercado se hacen SIEMPRE sobre los mismos
+    partidos (los que tienen esa cuota): comparar el modelo en 8.000 partidos
+    contra el mercado en 7.000 mezclaria dificultad con habilidad.
+    """
+    P = _trio(detalle, "p")
+    R = _reales(detalle)
+    n = len(detalle)
+    goles = _columna(detalle, "goles_local") + _columna(detalle, "goles_visitante")
+    ambos = (_columna(detalle, "goles_local") > 0) & (_columna(detalle, "goles_visitante") > 0)
+
+    resumen: dict = {"n": n, "modelo": {}, "azar": {}, "mercados": {}}
+    azar = np.full_like(P, 1 / 3)
+    for nombre, funcion in METRICAS.items():
+        resumen["modelo"][nombre] = float(funcion(P, R).mean())
+        resumen["azar"][nombre] = float(funcion(azar, R).mean())
+    resumen["modelo"]["acierto"] = float((P.argmax(axis=1) == R.argmax(axis=1)).mean())
+    resumen["modelo"]["IC_RPS"] = ic_bootstrap(rps_por_partido(P, R))[1:]
+
+    for etiqueta, prefijo in (("mercado", "m"), ("cierre", "c")):
+        M = _trio(detalle, prefijo)
+        con = ~np.isnan(M).any(axis=1)
+        if not con.any():
+            continue
+        bloque: dict = {"n": int(con.sum()), "modelo": {}, "mercado": {}, "diferencia": {}}
+        for nombre, funcion in METRICAS.items():
+            del_modelo = funcion(P[con], R[con])
+            del_mercado = funcion(M[con], R[con])
+            bloque["modelo"][nombre] = float(del_modelo.mean())
+            bloque["mercado"][nombre] = float(del_mercado.mean())
+            bloque["diferencia"][nombre] = ic_bootstrap(del_modelo - del_mercado)
+        bloque["modelo"]["acierto"] = float(
+            (P[con].argmax(axis=1) == R[con].argmax(axis=1)).mean())
+        bloque["mercado"]["acierto"] = float(
+            (M[con].argmax(axis=1) == R[con].argmax(axis=1)).mean())
+        bloque["ECE_modelo"] = ece(P[con], R[con])
+        bloque["ECE_mercado"] = ece(M[con], R[con])
+        resumen["mercados"][etiqueta] = bloque
+
+    resumen["calibracion"] = {
+        "1X2": {"ECE": ece(P, R), "tabla": tabla_calibracion(P, R),
+                "predicho": P.mean(axis=0).tolist(), "observado": R.mean(axis=0).tolist()},
+    }
+    for etiqueta, columna, ocurrio in (("+2.5 goles", "p_mas_25", goles > 2.5),
+                                       ("ambos marcan", "p_ambos_marcan", ambos)):
+        p = _columna(detalle, columna)
+        y = ocurrio.astype(float)
+        resumen["calibracion"][etiqueta] = {
+            "ECE": ece(p, y), "tabla": tabla_calibracion(p, y),
+            "predicho": float(p.mean()), "observado": float(y.mean()),
+            "Brier": float(((p - y) ** 2).mean()),
+        }
+
+    q = _columna(detalle, "m_mas_25")
+    con = ~np.isnan(q)
+    if con.any():
+        p = _columna(detalle, "p_mas_25")[con]
+        y = (goles[con] > 2.5).astype(float)
+        resumen["calibracion"]["+2.5 goles"]["mercado"] = {
+            "n": int(con.sum()),
+            "Brier_modelo": float(((p - y) ** 2).mean()),
+            "Brier_mercado": float(((q[con] - y) ** 2).mean()),
+            "diferencia": ic_bootstrap((p - y) ** 2 - (q[con] - y) ** 2),
+            "ECE_mercado": ece(q[con], y),
+        }
+
+    resumen["goles"] = {
+        "esperados": float((_columna(detalle, "xg_local") + _columna(detalle, "xg_visitante")).mean()),
+        "reales": float(goles.mean()),
+        "esperados_local": float(_columna(detalle, "xg_local").mean()),
+        "reales_local": float(_columna(detalle, "goles_local").mean()),
+        "esperados_visitante": float(_columna(detalle, "xg_visitante").mean()),
+        "reales_visitante": float(_columna(detalle, "goles_visitante").mean()),
+    }
+    return resumen
+
+
+def comparar(detalle: list[dict], base: list[dict]) -> dict:
+    """Diferencia (detalle - base) de cada metrica 1X2, con su IC bootstrap
+    pareado, sobre los partidos que estan en las dos corridas."""
+    por_clave = {_clave(f): f for f in base}
+    pares = [(f, por_clave[_clave(f)]) for f in detalle if _clave(f) in por_clave]
+    if not pares:
+        raise ValueError("Las dos corridas no tienen ningun partido en comun.")
+    nuevos = [a for a, _ in pares]
+    viejos = [b for _, b in pares]
+    R = _reales(nuevos)
+    P_nuevo, P_base = _trio(nuevos, "p"), _trio(viejos, "p")
+    salida: dict = {"n": len(pares), "solo_en_nueva": len(detalle) - len(pares),
+                    "solo_en_base": len(base) - len(pares)}
+    for nombre, funcion in METRICAS.items():
+        salida[nombre] = ic_bootstrap(funcion(P_nuevo, R) - funcion(P_base, R))
+    return salida
+
+
+# ------------------------------------------------------------------------ texto
+
+def _ic(trio: tuple[float, float, float]) -> str:
+    media, lo, hi = trio
+    return f"{media:+.4f}  IC95 [{lo:+.4f}, {hi:+.4f}]"
+
+
+def _veredicto(trio: tuple[float, float, float]) -> str:
+    _, lo, hi = trio
+    if hi < 0:
+        return "MEJORA (el intervalo queda entero por debajo de cero)"
+    if lo > 0:
+        return "EMPEORA (el intervalo queda entero por encima de cero)"
+    return "sin diferencia demostrable (el intervalo cruza el cero)"
+
+
+def _texto_tabla(tabla: list[dict]) -> list[str]:
+    lineas = [f"    {'rango':<12}{'n':>7}{'predicho':>11}{'observado':>11}{'dif':>9}"]
+    for t in tabla:
+        lineas.append(f"    {t['rango']:<12}{t['n']:>7}{t['predicho']:>10.1%}"
+                      f"{t['observado']:>11.1%}{t['observado'] - t['predicho']:>+9.1%}")
+    return lineas
+
+
+def informe(detalle: list[dict], base: list[dict] | None = None,
+            titulo: str = "") -> str:
+    """Informe completo del protocolo, listo para imprimir."""
+    r = resumir(detalle)
+    lineas = []
+    if titulo:
+        lineas += [titulo, "-" * len(titulo)]
+    lineas += [
+        f"Partidos evaluados: {r['n']}"
+        f"  ({detalle[0]['fecha']} -> {detalle[-1]['fecha']})",
+        "",
+        f"1X2 sobre todos los partidos: RPS {r['modelo']['RPS']:.4f}"
+        f" (IC95 {r['modelo']['IC_RPS'][0]:.4f}-{r['modelo']['IC_RPS'][1]:.4f})"
+        f"  LogLoss {r['modelo']['LogLoss']:.4f}  Brier {r['modelo']['Brier']:.4f}"
+        f"  acierto {r['modelo']['acierto']:.1%}",
+        f"                        azar: RPS {r['azar']['RPS']:.4f}"
+        f"  LogLoss {r['azar']['LogLoss']:.4f}  Brier {r['azar']['Brier']:.4f}",
+    ]
+
+    nombres = {"mercado": "cuotas pre-partido", "cierre": "cuotas de cierre"}
+    for etiqueta, bloque in r["mercados"].items():
+        lineas += [
+            "",
+            f"Contra el mercado ({nombres[etiqueta]}), {bloque['n']} partidos con cuota:",
+            f"  {'':<10}{'RPS':>9}{'LogLoss':>10}{'Brier':>9}{'acierto':>10}{'ECE':>9}",
+        ]
+        for quien, ece_valor in (("modelo", bloque["ECE_modelo"]),
+                                 ("mercado", bloque["ECE_mercado"])):
+            m = bloque[quien]
+            lineas.append(f"  {quien:<10}{m['RPS']:>9.4f}{m['LogLoss']:>10.4f}"
+                          f"{m['Brier']:>9.4f}{m['acierto']:>10.1%}{ece_valor:>9.4f}")
+        for nombre in METRICAS:
+            lineas.append(f"  modelo - mercado, {nombre:<8}: {_ic(bloque['diferencia'][nombre])}")
+
+    cal = r["calibracion"]
+    lineas += ["", f"Calibracion 1X2 (las tres probabilidades juntas)   ECE {cal['1X2']['ECE']:.4f}"]
+    lineas += _texto_tabla(cal["1X2"]["tabla"])
+    lineas.append("    media predicha L/E/V  " + " / ".join(f"{x:.1%}" for x in cal["1X2"]["predicho"])
+                  + "   real  " + " / ".join(f"{x:.1%}" for x in cal["1X2"]["observado"]))
+    for etiqueta in ("+2.5 goles", "ambos marcan"):
+        c = cal[etiqueta]
+        lineas += ["", f"Calibracion {etiqueta}   ECE {c['ECE']:.4f}   Brier {c['Brier']:.4f}"
+                       f"   predicho {c['predicho']:.1%}  real {c['observado']:.1%}"]
+        lineas += _texto_tabla(c["tabla"])
+        if "mercado" in c:
+            m = c["mercado"]
+            lineas.append(f"    contra el mercado ({m['n']} partidos): Brier modelo "
+                          f"{m['Brier_modelo']:.4f}, mercado {m['Brier_mercado']:.4f}, "
+                          f"ECE mercado {m['ECE_mercado']:.4f}")
+            lineas.append(f"    modelo - mercado, Brier: {_ic(m['diferencia'])}")
+
+    g = r["goles"]
+    lineas += ["", f"Goles por partido: esperados {g['esperados']:.3f}, reales {g['reales']:.3f}"
+                   f"   (local {g['esperados_local']:.3f} vs {g['reales_local']:.3f};"
+                   f" visitante {g['esperados_visitante']:.3f} vs {g['reales_visitante']:.3f})"]
+
+    if base is not None:
+        c = comparar(detalle, base)
+        lineas += ["", f"Contra la corrida base ({c['n']} partidos en comun"
+                       + (f"; {c['solo_en_nueva']} solo en esta, {c['solo_en_base']} solo en la base"
+                          if c["solo_en_nueva"] or c["solo_en_base"] else "") + "):"]
+        for nombre in METRICAS:
+            lineas.append(f"  esta - base, {nombre:<8}: {_ic(c[nombre])}")
+        lineas.append(f"  Veredicto por RPS: {_veredicto(c['RPS'])}")
+
+    return "\n".join(lineas)

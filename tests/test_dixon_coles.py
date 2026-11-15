@@ -1,0 +1,118 @@
+"""El modelo: gradiente analitico y coherencia de la prediccion."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from futbol.modelo.dixon_coles import DixonColes, _objetivo_y_gradiente
+
+
+def _datos_del_objetivo(partidos, xi: float = 0.0018):
+    """Los mismos arreglos que arma DixonColes.ajustar() antes de optimizar."""
+    equipos = sorted({p.local for p in partidos} | {p.visitante for p in partidos})
+    ligas = sorted({p.liga for p in partidos})
+    indice = {e: i for i, e in enumerate(equipos)}
+    indice_liga = {lg: i for i, lg in enumerate(ligas)}
+    referencia = max(p.fecha for p in partidos)
+    dias = np.array([(referencia - p.fecha).days for p in partidos], dtype=float)
+    return (
+        len(equipos), len(ligas),
+        np.array([indice[p.local] for p in partidos]),
+        np.array([indice[p.visitante] for p in partidos]),
+        np.array([indice_liga[p.liga] for p in partidos]),
+        np.array([p.goles_local for p in partidos], dtype=float),
+        np.array([p.goles_visitante for p in partidos], dtype=float),
+        np.exp(-xi * dias),
+    )
+
+
+@pytest.mark.parametrize("rho", [-0.12, 0.0, 0.08])
+def test_gradiente_analitico_coincide_con_diferencias_finitas(partidos_sinteticos, rho):
+    n, n_ligas, idx_l, idx_v, idx_liga, gl, gv, peso = _datos_del_objetivo(partidos_sinteticos)
+    rng = np.random.default_rng(3)
+    theta = np.concatenate([
+        rng.normal(0, 0.3, n), rng.normal(0, 0.3, n), [0.22], [rho],
+        rng.normal(0.15, 0.05, n_ligas),
+    ])
+    args = (n, idx_l, idx_v, idx_liga, gl, gv, peso, 2.0)
+    _, analitico = _objetivo_y_gradiente(theta, *args)
+
+    h = 1e-6
+    numerico = np.empty_like(theta)
+    for k in range(theta.size):
+        paso = np.zeros_like(theta)
+        paso[k] = h
+        numerico[k] = (_objetivo_y_gradiente(theta + paso, *args)[0]
+                       - _objetivo_y_gradiente(theta - paso, *args)[0]) / (2 * h)
+
+    np.testing.assert_allclose(analitico, numerico, rtol=1e-5, atol=1e-5)
+
+
+@pytest.fixture(scope="module")
+def modelo(partidos_sinteticos):
+    return DixonColes().ajustar(partidos_sinteticos)
+
+
+def test_el_ajuste_converge_y_ordena_bien_a_los_equipos(modelo):
+    assert modelo.convergio
+    fuerza = {f["equipo"]: f["general"] for f in modelo.ratings()}
+    # Sup0 es el mejor equipo de la liga sintetica y Sup4 uno de los peores de E0.
+    assert fuerza["Sup0"] > fuerza["Sup4"]
+    assert modelo.ventaja_local > 0
+
+
+def test_la_matriz_de_marcadores_suma_uno(modelo):
+    pred = modelo.predecir("Sup0", "Sup3", liga="E0", estricto=True)
+    assert pred.matriz.shape == (modelo.max_goles + 1, modelo.max_goles + 1)
+    assert (pred.matriz >= 0).all()
+    assert pred.matriz.sum() == pytest.approx(1.0, abs=1e-12)
+    assert pred.prob_local + pred.prob_empate + pred.prob_visitante == pytest.approx(1.0, abs=1e-12)
+
+
+def test_los_mercados_derivados_son_coherentes(modelo):
+    pred = modelo.predecir("Sup1", "Sup2", liga="E0", estricto=True)
+    assert pred.prob_mas_de(1.5) >= pred.prob_mas_de(2.5) >= pred.prob_mas_de(3.5)
+    assert pred.prob_local_o_empate == pytest.approx(pred.prob_local + pred.prob_empate)
+    assert 0 < pred.prob_ambos_marcan < 1
+    # Ganar por dos o mas es mas dificil que ganar.
+    assert pred.prob_handicap_asiatico(-1.5) < pred.prob_local
+    assert sum(p for _, p in pred.marcadores_probables) <= 1.0
+    assert pred.marcadores_probables[0][1] >= pred.marcadores_probables[1][1]
+    for prob, cuota in zip(pred.probs, pred.cuotas_justas):
+        assert prob * cuota == pytest.approx(1.0)
+
+
+def test_campo_neutral_quita_el_desnivel_de_local(modelo):
+    normal = modelo.predecir("Sup1", "Sup2", liga="E0", estricto=True)
+    neutral = modelo.predecir("Sup1", "Sup2", liga="E0", estricto=True, campo_neutral=True)
+    assert neutral.prob_local < normal.prob_local
+    assert neutral.goles_esperados_visitante > normal.goles_esperados_visitante
+
+
+def test_el_ajuste_de_ascenso_baja_los_goles_esperados_del_equipo(modelo):
+    base = modelo.predecir("Sup1", "Sup2", liga="E0", estricto=True)
+    corregido = modelo.predecir("Sup1", "Sup2", liga="E0", estricto=True,
+                                ajuste_local=(-0.043, -0.063))
+    assert corregido.goles_esperados_local == pytest.approx(
+        base.goles_esperados_local * np.exp(-0.043))
+    assert corregido.goles_esperados_visitante == pytest.approx(
+        base.goles_esperados_visitante * np.exp(0.063))
+
+
+def test_estricto_no_empareja_nombres_parecidos(modelo):
+    with pytest.raises(KeyError):
+        modelo.predecir("Sup", "Sup2", liga="E0", estricto=True)
+
+
+def test_recuerda_hasta_que_fecha_llegan_sus_datos(partidos_sinteticos):
+    corte = partidos_sinteticos[80].fecha
+    previos = [p for p in partidos_sinteticos if p.fecha < corte]
+    modelo = DixonColes().ajustar(previos, referencia=corte)
+    assert modelo.ultima_fecha_datos == max(p.fecha for p in previos)
+    assert modelo.ultima_fecha_datos < corte
+
+
+def test_con_pocos_partidos_no_ajusta(partidos_sinteticos):
+    with pytest.raises(ValueError, match="al menos 30"):
+        DixonColes().ajustar(partidos_sinteticos[:10])

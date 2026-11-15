@@ -36,6 +36,7 @@ from futbol.modelo.dixon_coles import (
     REGULARIZACION_POR_DEFECTO,
     XI_POR_DEFECTO,
     DixonColes,
+    Prediccion,
 )
 from futbol.modelo.mercado import (
     a_one_hot,
@@ -65,6 +66,9 @@ class ResultadoBacktest:
     logloss_azar: float = 1.0986
     apuestas: dict = field(default_factory=dict)
     calibracion: list[dict] = field(default_factory=list)
+    # Una fila por partido evaluado (prediccion, mercado y resultado): es la
+    # entrada de futbol/evaluacion.py, que calcula calibracion e intervalos.
+    detalle: list[dict] = field(default_factory=list, repr=False)
 
     def texto(self) -> str:
         lineas = [
@@ -152,6 +156,46 @@ def _calibracion(probs: np.ndarray, reales: np.ndarray, n_tramos: int = 5) -> li
     return salida
 
 
+def _fila_detalle(partido: Partido, pred: Prediccion, modelo: DixonColes) -> dict:
+    """Todo lo que hace falta saber de un partido evaluado, para
+    futbol/evaluacion.py. Las probabilidades de mercado 1x2 pre-partido
+    (m_*) las completa `ejecutar`, que ya las calcula para las apuestas."""
+    fila = {
+        "fecha": partido.fecha,
+        "temporada": partido.temporada,
+        "local": partido.local,
+        "visitante": partido.visitante,
+        "goles_local": partido.goles_local,
+        "goles_visitante": partido.goles_visitante,
+        # Hasta que fecha llegan los datos con los que se ajusto el modelo
+        # que hizo esta prediccion: tiene que ser anterior al partido.
+        "datos_hasta": str(modelo.ultima_fecha_datos),
+        "xg_local": pred.goles_esperados_local,
+        "xg_visitante": pred.goles_esperados_visitante,
+        "p_local": pred.prob_local,
+        "p_empate": pred.prob_empate,
+        "p_visitante": pred.prob_visitante,
+        "p_mas_15": pred.prob_mas_de(1.5),
+        "p_mas_25": pred.prob_mas_de(2.5),
+        "p_mas_35": pred.prob_mas_de(3.5),
+        "p_ambos_marcan": pred.prob_ambos_marcan,
+        "p_local_menos_15": pred.prob_handicap_asiatico(-1.5),
+        "marcador_top": pred.marcadores_probables[0][0],
+        "m_local": None, "m_empate": None, "m_visitante": None,
+        "c_local": None, "c_empate": None, "c_visitante": None,
+        "m_mas_25": None,
+    }
+    if partido.tiene_cuotas_cierre:
+        cierre = probabilidades_implicitas(
+            (partido.cuota_cierre_local, partido.cuota_cierre_empate,
+             partido.cuota_cierre_visitante), metodo="potencia")
+        fila["c_local"], fila["c_empate"], fila["c_visitante"] = map(float, cierre)
+    if partido.tiene_mas_menos:
+        fila["m_mas_25"] = float(probabilidades_implicitas(
+            (partido.cuota_mas_25, partido.cuota_menos_25), metodo="potencia")[0])
+    return fila
+
+
 def ejecutar(partidos: list[Partido], xi: float = XI_POR_DEFECTO,
              regularizacion: float = REGULARIZACION_POR_DEFECTO,
              dias_minimos: int = 400,
@@ -159,7 +203,8 @@ def ejecutar(partidos: list[Partido], xi: float = XI_POR_DEFECTO,
              verboso: bool = True,
              evaluar_ligas: set[str] | None = None,
              correccion_ascenso: tuple[float, float] | None = None,
-             liga_ascenso: str = "E0", liga_inferior_ascenso: str = "E1") -> ResultadoBacktest:
+             liga_ascenso: str = "E0", liga_inferior_ascenso: str = "E1",
+             evaluar_temporadas: set[str] | None = None) -> ResultadoBacktest:
     """Backtest walk-forward.
 
     dias_minimos     dias de historico que se reservan para entrenar antes de
@@ -179,6 +224,11 @@ def ejecutar(partidos: list[Partido], xi: float = XI_POR_DEFECTO,
                      recien ascendido a `liga_ascenso` esa temporada -- ver
                      futbol/modelo/ascenso.py y CORRECCION_ASCENSO en
                      predecir.py. None = sin correccion (default).
+    evaluar_temporadas  si se pasa, solo se puntuan los partidos de esas
+                     temporadas (asi se separa desarrollo de hold-out, ver
+                     futbol/evaluacion.py). Igual que con evaluar_ligas, el
+                     resto se sigue usando para entrenar -- siempre y solo
+                     lo anterior a cada partido.
     """
     jugados = sorted([p for p in partidos if p.jugado], key=lambda p: p.fecha)
     if not jugados:
@@ -188,10 +238,12 @@ def ejecutar(partidos: list[Partido], xi: float = XI_POR_DEFECTO,
     a_evaluar = [p for p in jugados if p.fecha >= inicio_eval]
     if evaluar_ligas is not None:
         a_evaluar = [p for p in a_evaluar if p.liga in evaluar_ligas]
+    if evaluar_temporadas is not None:
+        a_evaluar = [p for p in a_evaluar if p.temporada in evaluar_temporadas]
     if len(a_evaluar) < 30:
         raise ValueError(
             f"Solo quedan {len(a_evaluar)} partidos para evaluar. "
-            f"Carga mas temporadas (--temporadas) o baja --dias-minimos."
+            f"Revisa que la base local este cargada o baja --dias-minimos."
         )
 
     ascendidos_por_temporada: dict[str, set[str]] | None = None
@@ -205,6 +257,7 @@ def ejecutar(partidos: list[Partido], xi: float = XI_POR_DEFECTO,
     reales: list[str] = []
     reales_mercado: list[str] = []
     apuestas: list[dict] = []
+    detalle: list[dict] = []
 
     modelo: DixonColes | None = None
     ultimo_ajuste: date | None = None
@@ -248,10 +301,13 @@ def ejecutar(partidos: list[Partido], xi: float = XI_POR_DEFECTO,
 
         probs_modelo.append(pred.probs)
         reales.append(partido.resultado)
+        fila = _fila_detalle(partido, pred, modelo)
+        detalle.append(fila)
 
         if partido.tiene_cuotas:
             cuotas = (partido.cuota_local, partido.cuota_empate, partido.cuota_visitante)
             p_mercado = probabilidades_implicitas(cuotas, metodo="potencia")
+            fila["m_local"], fila["m_empate"], fila["m_visitante"] = map(float, p_mercado)
             probs_mercado.append(p_mercado)
             reales_mercado.append(partido.resultado)
 
@@ -332,6 +388,7 @@ def ejecutar(partidos: list[Partido], xi: float = XI_POR_DEFECTO,
         logloss_azar=log_loss(azar, R),
         apuestas=resumen_apuestas,
         calibracion=_calibracion(P, R),
+        detalle=detalle,
     )
 
 

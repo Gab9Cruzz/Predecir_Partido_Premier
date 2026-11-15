@@ -25,8 +25,8 @@ Sobre eso se le anaden tres cosas:
 
 2. Ponderacion temporal exponencial: peso = exp(-xi * dias_de_antiguedad).
    Un partido de hace un mes informa mas que uno de hace dos anos, pero el de
-   hace dos anos sigue informando algo. Con xi = 0.0022 un partido pierde la
-   mitad de su peso cada ~315 dias.
+   hace dos anos sigue informando algo. Con xi = 0.0018 (el valor por
+   defecto) un partido pierde la mitad de su peso cada ~385 dias.
 
 3. Regularizacion L2 (ridge) sobre ataque y defensa. Cumple dos funciones:
    fija la indeterminacion del modelo (se puede sumar una constante a todos
@@ -57,13 +57,13 @@ from scipy.stats import poisson
 
 from futbol.fuentes.base import Partido, buscar_equipo
 
-# Valor elegido optimizando el RPS del backtest walk-forward en LaLiga,
-# Premier, Bundesliga y Serie A (6 temporadas cada una). El optimo de cada liga
-# cae entre 0.0015 y 0.0030; 0.0018 esta cerca del mejor en las cuatro.
-# Puedes recalcularlo para tu liga con: python predecir.py optimizar
+# Factor de olvido temporal, elegido minimizando el RPS del backtest
+# walk-forward de Premier League (entrenando con Premier + Championship).
+# Se puede recalcular con: python predecir.py optimizar
+# El historial de experimentos esta en docs/experimentos.md.
 XI_POR_DEFECTO = 0.0018        # semivida ~385 dias
-# Tambien elegida por backtest (LaLiga, Premier, Serie A). Entre 1 y 4 el
-# resultado apenas cambia; por encima de 8 empeora claramente.
+# Fuerza del encogimiento L2 sobre ataque y defensa, tambien elegida por
+# backtest. Entre 1 y 4 el resultado apenas cambia.
 REGULARIZACION_POR_DEFECTO = 2.0
 MAX_GOLES = 10
 
@@ -151,6 +151,75 @@ def _tau(x: np.ndarray, y: np.ndarray, lh: np.ndarray, la: np.ndarray,
     return t
 
 
+def _objetivo_y_gradiente(theta: np.ndarray, n: int, idx_local: np.ndarray,
+                          idx_visit: np.ndarray, idx_liga: np.ndarray,
+                          gl: np.ndarray, gv: np.ndarray, peso: np.ndarray,
+                          reg: float) -> tuple[float, np.ndarray]:
+    """Menos log-verosimilitud ponderada (mas penalizacion L2) y su gradiente.
+
+    theta = [ataque (n), defensa (n), ventaja de local, rho, mu por liga].
+    Es una funcion suelta, y no una clausura dentro de `ajustar`, para poder
+    comprobar el gradiente analitico contra diferencias finitas en los tests.
+    """
+    ataque = theta[:n]
+    defensa = theta[n:2 * n]
+    ventaja = theta[2 * n]
+    rho = theta[2 * n + 1]
+    mu = theta[2 * n + 2:]
+
+    log_lh = mu[idx_liga] + ataque[idx_local] - defensa[idx_visit] + ventaja
+    log_la = mu[idx_liga] + ataque[idx_visit] - defensa[idx_local]
+    # Los limites de los parametros ya acotan exp() a un rango sano,
+    # asi que no hace falta recortar (recortar romperia el gradiente).
+    lh = np.exp(log_lh)
+    la = np.exp(log_la)
+
+    tau = _tau(gl, gv, lh, la, rho)
+    tau = np.maximum(tau, 1e-10)
+
+    ll = peso * (np.log(tau) - lh + gl * log_lh - la + gv * log_la)
+    objetivo = -ll.sum() + reg * (np.sum(ataque ** 2) + np.sum(defensa ** 2))
+
+    # --- gradiente analitico ---
+    # Derivada de tau respecto a lh, la y rho (solo celdas bajas).
+    dtau_dlh = np.zeros_like(lh)
+    dtau_dla = np.zeros_like(la)
+    dtau_drho = np.zeros_like(lh)
+    m00 = (gl == 0) & (gv == 0)
+    m01 = (gl == 0) & (gv == 1)
+    m10 = (gl == 1) & (gv == 0)
+    m11 = (gl == 1) & (gv == 1)
+    dtau_dlh[m00] = -la[m00] * rho
+    dtau_dla[m00] = -lh[m00] * rho
+    dtau_drho[m00] = -lh[m00] * la[m00]
+    dtau_dlh[m01] = rho
+    dtau_drho[m01] = lh[m01]
+    dtau_dla[m10] = rho
+    dtau_drho[m10] = la[m10]
+    dtau_drho[m11] = -1.0
+
+    # d(loglik)/d(log lambda) para cada partido.
+    d_lh = peso * ((gl - lh) + lh * dtau_dlh / tau)
+    d_la = peso * ((gv - la) + la * dtau_dla / tau)
+    d_rho = float((peso * dtau_drho / tau).sum())
+
+    grad = np.zeros_like(theta)
+    # ataque: aparece en +log_lh del local y +log_la del visitante
+    np.add.at(grad, idx_local, -d_lh)
+    np.add.at(grad, idx_visit, -d_la)
+    # defensa: aparece con signo negativo
+    np.add.at(grad, n + idx_visit, d_lh)
+    np.add.at(grad, n + idx_local, d_la)
+    grad[2 * n] = -d_lh.sum()
+    grad[2 * n + 1] = -d_rho
+    np.add.at(grad, 2 * n + 2 + idx_liga, -(d_lh + d_la))
+
+    grad[:n] += 2 * reg * ataque
+    grad[n:2 * n] += 2 * reg * defensa
+
+    return float(objetivo), grad
+
+
 class DixonColes:
     """Ajusta el modelo sobre una lista de partidos y predice partidos nuevos."""
 
@@ -175,6 +244,10 @@ class DixonColes:
         self.n_partidos: int = 0
         self.partidos_por_equipo: dict[str, int] = {}
         self.fecha_referencia: date | None = None
+        # Fecha del partido mas reciente usado para ajustar. Deja constancia
+        # de hasta donde "sabe" el modelo: lo usan el test de fuga de datos
+        # del backtest y el registro de predicciones.
+        self.ultima_fecha_datos: date | None = None
         self.convergio: bool = False
         self.log_verosimilitud: float = 0.0
 
@@ -187,10 +260,12 @@ class DixonColes:
         if len(jugados) < 30:
             raise ValueError(
                 f"Solo hay {len(jugados)} partidos jugados. Hacen falta al menos 30 "
-                f"para ajustar el modelo; prueba con mas temporadas (--temporadas)."
+                f"para ajustar el modelo. Revisa que la base local este cargada "
+                f"(python BD_SQLITE/cargar_datos.py)."
             )
 
-        self.fecha_referencia = referencia or max(p.fecha for p in jugados)
+        self.ultima_fecha_datos = max(p.fecha for p in jugados)
+        self.fecha_referencia = referencia or self.ultima_fecha_datos
 
         self.equipos = sorted({p.local for p in jugados} | {p.visitante for p in jugados})
         self._indice = {e: i for i, e in enumerate(self.equipos)}
@@ -216,71 +291,6 @@ class DixonColes:
             self.partidos_por_equipo[p.local] = self.partidos_por_equipo.get(p.local, 0) + 1
             self.partidos_por_equipo[p.visitante] = self.partidos_por_equipo.get(p.visitante, 0) + 1
 
-        reg = self.regularizacion
-
-        def desempaquetar(theta):
-            ataque = theta[:n]
-            defensa = theta[n:2 * n]
-            ventaja = theta[2 * n]
-            rho = theta[2 * n + 1]
-            mu = theta[2 * n + 2:]
-            return ataque, defensa, ventaja, rho, mu
-
-        def objetivo_y_gradiente(theta):
-            ataque, defensa, ventaja, rho, mu = desempaquetar(theta)
-
-            log_lh = mu[idx_liga] + ataque[idx_local] - defensa[idx_visit] + ventaja
-            log_la = mu[idx_liga] + ataque[idx_visit] - defensa[idx_local]
-            # Los limites de los parametros ya acotan exp() a un rango sano,
-            # asi que no hace falta recortar (recortar romperia el gradiente).
-            lh = np.exp(log_lh)
-            la = np.exp(log_la)
-
-            tau = _tau(gl, gv, lh, la, rho)
-            tau = np.maximum(tau, 1e-10)
-
-            ll = peso * (np.log(tau) - lh + gl * log_lh - la + gv * log_la)
-            objetivo = -ll.sum() + reg * (np.sum(ataque ** 2) + np.sum(defensa ** 2))
-
-            # --- gradiente analitico ---
-            # Derivada de log tau respecto a lh, la y rho (solo celdas bajas).
-            dtau_dlh = np.zeros_like(lh)
-            dtau_dla = np.zeros_like(la)
-            dtau_drho = np.zeros_like(lh)
-            m00 = (gl == 0) & (gv == 0)
-            m01 = (gl == 0) & (gv == 1)
-            m10 = (gl == 1) & (gv == 0)
-            m11 = (gl == 1) & (gv == 1)
-            dtau_dlh[m00] = -la[m00] * rho
-            dtau_dla[m00] = -lh[m00] * rho
-            dtau_drho[m00] = -lh[m00] * la[m00]
-            dtau_dlh[m01] = rho
-            dtau_drho[m01] = lh[m01]
-            dtau_dla[m10] = rho
-            dtau_drho[m10] = la[m10]
-            dtau_drho[m11] = -1.0
-
-            # d(loglik)/d(log lambda) para cada partido.
-            d_lh = peso * ((gl - lh) + lh * dtau_dlh / tau)
-            d_la = peso * ((gv - la) + la * dtau_dla / tau)
-            d_rho = float((peso * dtau_drho / tau).sum())
-
-            grad = np.zeros_like(theta)
-            # ataque: aparece en +log_lh del local y +log_la del visitante
-            np.add.at(grad, idx_local, -d_lh)
-            np.add.at(grad, idx_visit, -d_la)
-            # defensa: aparece con signo negativo
-            np.add.at(grad, n + idx_visit, d_lh)
-            np.add.at(grad, n + idx_local, d_la)
-            grad[2 * n] = -d_lh.sum()
-            grad[2 * n + 1] = -d_rho
-            np.add.at(grad, 2 * n + 2 + idx_liga, -(d_lh + d_la))
-
-            grad[:n] += 2 * reg * ataque
-            grad[n:2 * n] += 2 * reg * defensa
-
-            return objetivo, grad
-
         theta0 = np.concatenate([
             np.zeros(n),                                   # ataque
             np.zeros(n),                                   # defensa
@@ -296,16 +306,17 @@ class DixonColes:
             + [(-1.5, 2.0)] * n_ligas
         )
 
-        res = minimize(objetivo_y_gradiente, theta0, jac=True,
+        res = minimize(_objetivo_y_gradiente, theta0, jac=True,
+                       args=(n, idx_local, idx_visit, idx_liga, gl, gv, peso,
+                             self.regularizacion),
                        method="L-BFGS-B", bounds=limites,
                        options={"maxiter": 2000, "ftol": 1e-10})
 
-        ataque, defensa, ventaja, rho, mu = desempaquetar(res.x)
-        self.ataque = ataque
-        self.defensa = defensa
-        self.ventaja_local = float(ventaja)
-        self.rho = float(rho)
-        self.mu = mu
+        self.ataque = res.x[:n]
+        self.defensa = res.x[n:2 * n]
+        self.ventaja_local = float(res.x[2 * n])
+        self.rho = float(res.x[2 * n + 1])
+        self.mu = res.x[2 * n + 2:]
         self.convergio = bool(res.success)
         self.log_verosimilitud = float(-res.fun)
         return self
