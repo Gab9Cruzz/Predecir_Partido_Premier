@@ -19,7 +19,9 @@ deja una fila en esta tabla, se acepte o no.
 - "Mercado" son las cuotas 1x2 pre-partido; "cierre" son las de cierre real
   (solo desde 2012/13). Ver `docs/datos.md`.
 
-Cómo se reproduce una fila:
+Cómo se reproduce una fila (las marcadas con \* salen del barrido con reajuste cada 28 días,
+que tiene su propia línea base, 0.19776, y un intervalo aproximado de ±1.96 errores
+estándar; las aceptadas se confirman siempre con el reajuste de 7 días y el bootstrap):
 
 ```bash
 python predecir.py backtest --protocolo dev --guardar resultados/base_dev.csv   # línea base
@@ -36,6 +38,9 @@ probabilidades 1X2 juntas.
 | 0 | Código original, datos originales | 8.228 | 0.1973 | — | 0.9725 | 0.0113 | sustituida | A la base le faltaban 282 partidos (90 de Premier) que la ingesta descartaba en silencio |
 | 1 | **Línea base**: mismo modelo, datos corregidos | 8.318 | 0.1974 | referencia | 0.9734 | 0.0112 | referencia | Mismo código de modelo; solo cambian los datos. Los 90 partidos de más son de 2003/04 y 2004/05 |
 | 2 | Regularización separada: fuerza (ataque + defensa) con 0.5 y estilo (ataque − defensa) con 16 | 8.318 | 0.1972 | −0.00023 [−0.00045, −0.00001] | 0.9724 | 0.0078 | **aceptado**, aún no es el valor por defecto | Mejora real pero mínima: el límite superior del intervalo roza el cero. Los valores se eligieron en este mismo desarrollo (ver abajo). El ECE de 1X2 baja de 0.0112 a 0.0078 y el de +2.5 goles de 0.029 a 0.015 |
+| 3 | Ventaja local distinta en cada temporada (camino aleatorio, rigidez 300) | 8.318 | 0.19775 \* | −0.00001 [−0.00009, +0.00007] \* | 0.9744 | — | **rechazado** | Sin mejora. Con poca rigidez (30) empeora: +0.00011 |
+| 4 | Ventaja local propia de cada equipo (ridge 100) | 8.318 | 0.19775 \* | −0.00001 [−0.00007, +0.00005] \* | 0.9743 | — | **rechazado** | Sin mejora. Con poco ridge (10) empeora: +0.00015 |
+| 5 | Nivel de goles (mu) distinto en cada temporada (rigidez 1000) | 8.318 | 0.19777 \* | +0.00001 [−0.00001, +0.00003] \* | 0.9745 | — | **rechazado** | Peor en todas las rigideces; solo se acerca a la base cuando la rigidez lo hace igual a ella |
 
 ## Línea base en detalle (fila 1)
 
@@ -157,3 +162,47 @@ que la cifra está algo inflada; la confirmación honesta es el hold-out.
 Lo más claro es la mejora de la calibración de goles totales (+2.5).
 Todavía no es el valor por defecto: los experimentos siguientes se comparan
 contra la misma línea base y la configuración final se fija al terminar.
+
+## Experimentos 3 y 4 — ventaja local variable (rechazados)
+
+**Idea.** Desde 2020 la ventaja de local de la Premier bajó, y una ventaja
+constante durante 26 temporadas podía estar inflada. En el backtest la ventaja
+estimada iba con retraso (2020/21: estimada 0.18, real 0.01). Se probaron dos
+formas de flexibilizarla: (3) una ventaja por temporada, unidas por un camino
+aleatorio con rigidez `ventaja_temporada`; (4) una ventaja propia de cada
+equipo sumada a la general, con ridge `ventaja_equipo`.
+
+**Resultado** (barrido sobre desarrollo, reajuste cada 28 días, diferencia de
+RPS contra la base con su error estándar):
+
+| rigidez / ridge | 10 | 30 | 100 | 300 | 1000 |
+|---|---|---|---|---|---|
+| por temporada | | +0.00011 (0.00010) | +0.00002 (0.00007) | −0.00001 (0.00004) | −0.00001 (0.00002) |
+| por equipo | +0.00015 (0.00014) | +0.00001 (0.00007) | −0.00001 (0.00003) | −0.00001 (0.00001) | |
+
+**Decisión: ambos rechazados.** Cuanto más libre es la ventaja, peor; cuanto
+más rígida, más se parece a la base y la diferencia se vuelve cero. Nunca hay
+una mejora. Probable explicación: la ventaja global ya se adapta porque la
+verosimilitud pondera por antigüedad (semivida de 385 días), así que ya sigue
+los cambios; el desfase de 2020/21 fue un caso único (partidos sin público) y
+lo que se gana siguiéndolo se pierde en el ruido de las otras 22 temporadas.
+La hipótesis 2 de partida (ventaja local inflada) queda **descartada** en
+desarrollo: el modelo no sobreestima la ventaja en promedio (predice 44,8% de
+victorias locales, real 45,9%). El código quedó archivado en la rama local
+`rechazado/exp3-ventaja-local-variable` (no está en `mejoras-fable`).
+
+## Experimento 5 — nivel de goles dinámico (rechazado)
+
+**Idea.** El nivel de goles `mu` es fijo por liga; el sesgo medio de goles por
+temporada va de −0.16 a +0.11. Se probó un `mu` distinto por liga y temporada,
+unido por un camino aleatorio (`nivel_temporada`, rigidez).
+
+| rigidez | 10 | 30 | 100 | 300 | 1000 |
+|---|---|---|---|---|---|
+| ΔRPS contra la base (ee) | +0.00012 (0.00004) | +0.00009 (0.00003) | +0.00005 (0.00002) | +0.00002 (0.00001) | +0.00001 (0.00001) |
+
+**Decisión: rechazado.** Empeora en todos los valores, y de forma
+estadísticamente clara con poca rigidez. El `mu` fijo, ponderado por
+antigüedad, ya sigue bien el nivel reciente; las temporadas nuevas tienen pocos
+partidos y un `mu` propio solo añade ruido. Archivado en
+`rechazado/exp5-nivel-goles-dinamico`.
