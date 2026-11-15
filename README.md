@@ -49,7 +49,7 @@ corrida.
 ## 2. La base de datos local
 
 Vive en `BD_SQLITE/futbol_predicciones.db`, SQLite (cero dependencias
-nuevas, es un archivo, no un servicio que mantener). Cuatro tablas:
+nuevas, es un archivo, no un servicio que mantener). Cinco tablas:
 
 ```
 equipos               catálogo: nombre crudo del CSV, nombre corto oficial,
@@ -59,6 +59,8 @@ estadisticas_partido   tiros, tiros a puerta, corners, faltas, tarjetas
                        (posesión: columna lista, sin dato disponible todavía)
 cuotas_cierre          mercados 1x2 / over_under / hándicap asiático, pre-partido
                        y de cierre, formato largo (una fila por partido y mercado)
+predicciones           lo que el modelo y el mercado decían antes de cada partido,
+                       con la versión del modelo (ver 'Seguimiento en vivo')
 ```
 
 De dónde sale cada columna, qué casa de apuestas hay detrás de cada cuota y
@@ -172,14 +174,28 @@ conversión de cuotas y las métricas, la detección de ascendidos, la ingesta y
 —lo más importante— que el backtest nunca use datos de la fecha del partido o
 posteriores.
 
-### Seguimiento en vivo
+### Seguimiento en vivo (registro automático)
 
 ```bash
-python scripts/evaluar_seguimiento.py
+python predecir.py proximos --registrar   # antes de cada jornada
+python BD_SQLITE/actualizar_resultados.py # después: trae los resultados
+python predecir.py evaluar                # métricas en vivo, por versión del modelo
 ```
 
-Recalcula las métricas de las predicciones anotadas a mano en
-`datos/seguimiento_predicciones.csv`.
+`--registrar` guarda en la tabla `predicciones` lo que el modelo dijo de cada
+partido pendiente (goles esperados y todos los mercados), lo que decía el
+mercado en ese momento (cuotas y probabilidades implícitas) y la versión del
+modelo (commit de git + hiperparámetros). Reglas: una predicción registrada
+nunca se sobrescribe, y no se registran partidos ya jugados ni de fecha
+pasada. `evaluar` cruza esas filas con los resultados reales y muestra, por
+versión del modelo, RPS / LogLoss / Brier contra el mercado con intervalo de
+confianza, y la calibración.
+
+Las 68 predicciones de 2026/27 que se llevaban a mano están importadas como
+versión `hoja-manual` (`python scripts/importar_seguimiento.py`, repetible).
+Sin las cuotas del momento, `evaluar` las compara con las 1x2 pre-partido de
+la base y lo avisa. `scripts/evaluar_seguimiento.py` sigue recalculando las
+métricas de la hoja CSV, sin usar la base.
 
 ### Próximos partidos
 
@@ -301,8 +317,10 @@ futbol/
     mercado.py                   cuotas, probabilidades implícitas, Kelly, métricas
   backtest.py                   validación walk-forward y optimización de xi
   evaluacion.py                 protocolo: calibración, ECE, intervalos bootstrap
+  registro.py                   tabla `predicciones`: registrar y evaluar en vivo
 scripts/
   evaluar_seguimiento.py        métricas de la hoja de seguimiento manual
+  importar_seguimiento.py       importa esa hoja a la tabla `predicciones`
 datos/
   seguimiento_predicciones.csv  68 predicciones en vivo de 2026/27
 tests/                          pytest, sin red ni base real

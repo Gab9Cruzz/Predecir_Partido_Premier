@@ -464,6 +464,10 @@ class DixonColes:
             fila["puesto"] = posicion
         return filas
 
+    def hiperparametros(self) -> dict:
+        """Lo que define a este modelo (para registrar con que version se predijo)."""
+        return {"xi": self.xi, "reg": self.regularizacion}
+
     def resumen(self) -> str:
         semivida = np.log(2) / self.xi if self.xi > 0 else float("inf")
         return (

@@ -15,9 +15,10 @@ import numpy as np
 import pytest
 
 RAIZ = Path(__file__).resolve().parents[1]
-# predecir.py y los scripts de BD_SQLITE/ no son un paquete: se importan por ruta.
+# predecir.py y los scripts de BD_SQLITE/ y scripts/ no son un paquete: se importan por ruta.
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "BD_SQLITE"))
+sys.path.insert(0, str(RAIZ / "scripts"))
 
 from futbol.fuentes.base import Partido  # noqa: E402
 

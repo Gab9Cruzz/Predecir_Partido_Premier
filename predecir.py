@@ -7,6 +7,8 @@ Uso rapido:
     python predecir.py proximos
     python predecir.py ratings
     python predecir.py backtest
+    python predecir.py proximos --registrar     # guarda las predicciones
+    python predecir.py evaluar                  # las cruza con los resultados
 
 Todos los datos -- historico y proximos partidos -- salen de la base local
 en BD_SQLITE/futbol_predicciones.db. Nada en este archivo descarga CSV en
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -30,7 +33,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent / "BD_SQLITE"))
 import equipos_premier  # noqa: E402
 
-from futbol import evaluacion
+from futbol import evaluacion, registro
 from futbol.backtest import ejecutar as ejecutar_backtest, optimizar_xi
 from futbol.fuentes import bd_local
 from futbol.fuentes.base import equipos_de
@@ -289,6 +292,13 @@ def cmd_proximos(args) -> None:
     print(f"{'fecha':<12}{'partido':<40}{'1':>7}{'X':>7}{'2':>7}{'  xG':>10}  fuente")
     print("-" * 92)
 
+    conn = version = None
+    if args.registrar:
+        conn = sqlite3.connect(bd_local.DB_PATH)
+        registro.asegurar_tabla(conn)
+        version = registro.version_modelo(modelo, CORRECCION_ASCENSO)
+    estados: dict[str, int] = {}
+
     sin_historico: list[str] = []
     con_cuotas = 0
     for p in proximos:
@@ -316,6 +326,10 @@ def cmd_proximos(args) -> None:
             probs = pred.probs
             fuente = "modelo"
 
+        if conn is not None:
+            estado = registro.registrar(conn, p, pred, version, fuente)
+            estados[estado] = estados.get(estado, 0) + 1
+
         enfrentamiento = f"{pred.local} vs {pred.visitante}"
         # Un equipo con pocos partidos tiene el rating muy encogido: su
         # prediccion (cuando viene del modelo) es poco de fiar.
@@ -329,10 +343,55 @@ def cmd_proximos(args) -> None:
     if sin_historico:
         print(f"\n  Sin historico suficiente: {', '.join(sin_historico)}")
 
+    if conn is not None:
+        conn.commit()
+        conn.close()
+        etiquetas = {"registrada": "registradas",
+                     "ya_existia": "ya estaban registradas con esta version (no se tocan)",
+                     "fecha_pasada": "con fecha pasada y sin resultado cargado (no se registran)",
+                     "ya_jugado": "ya jugadas", "sin_partido": "sin fila en la base"}
+        print("\n  Registro de predicciones, version " + version)
+        for clave, cantidad in estados.items():
+            print(f"    {cantidad} {etiquetas[clave]}")
+
     print(f"\n  {con_cuotas} de {len(proximos)} partidos muestran la probabilidad de mercado")
     print("  directamente (fuente=mercado) -- el backtest mostro que predice mejor que")
     print("  el modelo. El resto (fuente=modelo) usa Dixon-Coles con la correccion de")
     print("  recien ascendido, por no tener cuotas disponibles.\n")
+
+
+def cmd_evaluar(args) -> None:
+    """Cruza las predicciones registradas con los resultados reales."""
+    conn = sqlite3.connect(bd_local.DB_PATH)
+    registro.asegurar_tabla(conn)
+    por_version = registro.detalle_por_version(conn, args.version)
+    total = conn.execute("SELECT COUNT(*) FROM predicciones").fetchone()[0]
+    conn.close()
+
+    if not por_version:
+        if total:
+            print(f"\nHay {total} predicciones registradas, ninguna con resultado todavia.")
+        else:
+            print("\nNo hay predicciones registradas. Usa "
+                  "'python predecir.py proximos --registrar' antes de cada jornada.")
+        print()
+        return
+
+    print(f"\n{total} predicciones registradas; {sum(map(len, por_version.values()))} "
+          f"con resultado, en {len(por_version)} version(es) del modelo.")
+    for version, detalle in por_version.items():
+        de_base = sum(1 for f in detalle if f["cuotas_de_base"])
+        print()
+        print(BARRA)
+        print(evaluacion.informe(detalle, titulo=f"Version: {version}"))
+        if de_base:
+            print(f"\n  Nota: en {de_base} partidos no se guardaron las cuotas del momento; "
+                  "se uso\n  la cuota 1x2 pre-partido de la base, que puede diferir de la que "
+                  "habia al predecir.")
+        if len(detalle) < 100:
+            print(f"\n  Ojo: {len(detalle)} partidos es muy poco. Mira los intervalos de "
+                  "confianza: casi\n  cualquier diferencia cabe dentro del ruido.")
+    print()
 
 
 def cmd_backtest(args) -> None:
@@ -437,7 +496,16 @@ def construir_parser() -> argparse.ArgumentParser:
 
     sp = con_hiperparametros(
         sub.add_parser("proximos", help="predice los proximos partidos de Premier League"))
+    sp.add_argument("--registrar", action="store_true",
+                    help="guarda las predicciones en la base (tabla `predicciones`) "
+                         "para evaluarlas despues con el comando 'evaluar'")
     sp.set_defaults(func=cmd_proximos)
+
+    sp = sub.add_parser("evaluar", help="evalua las predicciones registradas contra "
+                                        "los resultados reales")
+    sp.add_argument("--version", help="solo esta version del modelo (texto completo, "
+                                      "tal como la muestra el comando)")
+    sp.set_defaults(func=cmd_evaluar)
 
     sp = con_hiperparametros(sub.add_parser("backtest", help="valida el modelo contra el historico"))
     sp.add_argument("--dias-minimos", type=int, default=400, dest="dias_minimos",

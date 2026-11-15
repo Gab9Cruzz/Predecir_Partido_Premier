@@ -1,5 +1,11 @@
 import sqlite3
+import sys
 from pathlib import Path
+
+# El esquema de `predicciones` vive en futbol/registro.py (lo usa tambien
+# predecir.py); se importa por ruta porque BD_SQLITE/ no es parte del paquete.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from futbol.registro import DDL_PREDICCIONES  # noqa: E402
 
 # Anclado al directorio del script -- ver nota en actualizar_resultados.py.
 DB_PATH = Path(__file__).resolve().parent / "futbol_predicciones.db"
@@ -73,6 +79,7 @@ CREATE INDEX IF NOT EXISTS idx_cuotas_partido_mercado ON cuotas_cierre(partido_i
 def inicializar_base_datos(db_path: Path = DB_PATH):
     with sqlite3.connect(db_path) as conn:
         conn.executescript(DDL_SCHEMA)
+        conn.executescript(DDL_PREDICCIONES)
         conn.commit()
     print(f"[OK] Base de datos inicializada en: {db_path.resolve()}")
 

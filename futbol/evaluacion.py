@@ -261,6 +261,8 @@ def resumir(detalle: list[dict]) -> dict:
                                        ("ambos marcan", "p_ambos_marcan", ambos)):
         p = _columna(detalle, columna)
         y = ocurrio.astype(float)
+        valido = ~np.isnan(p)       # la hoja manual tiene alguna probabilidad sin anotar
+        p, y = p[valido], y[valido]
         resumen["calibracion"][etiqueta] = {
             "ECE": ece(p, y), "tabla": tabla_calibracion(p, y),
             "predicho": float(p.mean()), "observado": float(y.mean()),
@@ -268,7 +270,7 @@ def resumir(detalle: list[dict]) -> dict:
         }
 
     q = _columna(detalle, "m_mas_25")
-    con = ~np.isnan(q)
+    con = ~np.isnan(q) & ~np.isnan(_columna(detalle, "p_mas_25"))
     if con.any():
         p = _columna(detalle, "p_mas_25")[con]
         y = (goles[con] > 2.5).astype(float)

@@ -32,7 +32,7 @@ diagnóstico).
 
 ## Fases
 
-### Fase 0 — Línea base y red de seguridad · hecha, pendiente de aprobación
+### Fase 0 — Línea base y red de seguridad · hecha
 
 - Ingesta reproducible de Premier + Championship (`BD_SQLITE/ingesta.py`):
   recupera 282 partidos que se perdían, deduce la temporada en curso, actualiza
@@ -45,7 +45,7 @@ diagnóstico).
 - Docstrings y mensajes desactualizados corregidos.
 - Línea base fijada de nuevo con los datos corregidos.
 
-### Fase 1 — Registro automático de predicciones
+### Fase 1 — Registro automático de predicciones · hecha
 
 - Tabla `predicciones` en SQLite: fecha de la predicción, partido, versión del
   modelo (hash de commit + hiperparámetros), goles esperados, todas las
@@ -60,8 +60,7 @@ diagnóstico).
 ### Fase 2 — Mejoras del modelo (cada una contra la línea base)
 
 Orden propuesto. El primer punto no estaba en el pedido original: se antepone
-porque ataca lo único que el backtest sí muestra roto. **Pendiente de
-confirmar.**
+porque ataca lo único que el backtest sí muestra roto.
 
 0. Regularización separada para la fuerza del equipo (ataque + defensa) y para
    su estilo (ataque − defensa).
@@ -111,6 +110,7 @@ bien. Se prueban igual y se documenta lo que salga.
 | 15-nov-2026 | pytest va en `requirements.txt`, en una sección aparte de las dependencias de ejecución |
 | 15-nov-2026 | Coventry–Hull (29-ago-2026) terminó 0-1: la base estaba bien y se corrigió la hoja |
 | 15-nov-2026 | El mercado de referencia sigue siendo el 1x2 pre-partido; el cierre real se reporta como segunda columna |
+| 15-nov-2026 | Se implementa todo el plan seguido, sin parar entre fases (el usuario lo pidió); siguen vigentes las reglas de arriba |
 | 15-nov-2026 | Base recargada completa desde football-data.co.uk, con respaldo previo y el origen documentado en `datos.md` |
 
 ## Riesgos y dudas abiertas
@@ -120,6 +120,5 @@ bien. Se prueban igual y se documenta lo que salga.
 - **La referencia "mercado" cambia de casa con la época** (Bet365, luego
   Pinnacle, y Bet365 otra vez en 2026/27). No afecta la comparación entre
   versiones del modelo, sí la lectura de la distancia al mercado.
-- **Pendiente de confirmar**: el experimento 0 de la Fase 2.
 - **Pendiente menor**: 28 clubes sin código en `equipos_premier.py` (ver
   `datos.md`).
