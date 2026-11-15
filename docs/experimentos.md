@@ -41,6 +41,9 @@ probabilidades 1X2 juntas.
 | 3 | Ventaja local distinta en cada temporada (camino aleatorio, rigidez 300) | 8.318 | 0.19775 \* | −0.00001 [−0.00009, +0.00007] \* | 0.9744 | — | **rechazado** | Sin mejora. Con poca rigidez (30) empeora: +0.00011 |
 | 4 | Ventaja local propia de cada equipo (ridge 100) | 8.318 | 0.19775 \* | −0.00001 [−0.00007, +0.00005] \* | 0.9743 | — | **rechazado** | Sin mejora. Con poco ridge (10) empeora: +0.00015 |
 | 5 | Nivel de goles (mu) distinto en cada temporada (rigidez 1000) | 8.318 | 0.19777 \* | +0.00001 [−0.00001, +0.00003] \* | 0.9745 | — | **rechazado** | Peor en todas las rigideces; solo se acerca a la base cuando la rigidez lo hace igual a ella |
+| 6 | ρ de Dixon–Coles dependiente de los goles esperados | 8.318 | 0.19776 \* | −0.00000 [−0.00006, +0.00006] \* | 0.9744 | — | **rechazado** | Sin efecto |
+| 7 | Diagonal inflada (Karlis y Ntzoufras) | 8.318 | 0.19783 \* | +0.00007 [+0.00001, +0.00013] \* | 0.9746 | — | **rechazado** | Empeora |
+| 8 | **Poisson bivariado con covarianza** (sin hiperparámetros: se estima sola) | 8.318 | 0.19733 | −0.00010 [−0.00016, −0.00004] | 0.9731 | 0.0099 | **aceptado**, aún no es el valor por defecto | Mejora mínima pero el intervalo no cruza el cero. LogLoss y Brier no se separan de la base (los intervalos cruzan el cero) |
 
 ## Línea base en detalle (fila 1)
 
@@ -206,3 +209,56 @@ estadísticamente clara con poca rigidez. El `mu` fijo, ponderado por
 antigüedad, ya sigue bien el nivel reciente; las temporadas nuevas tienen pocos
 partidos y un `mu` propio solo añade ruido. Archivado en
 `rechazado/exp5-nivel-goles-dinamico`.
+
+## Experimentos 6, 7 y 8 — modelado del empate
+
+**Punto de partida.** En desarrollo el empate ya está bien calibrado (predicho
+24,9%, real 24,7%) y lo está dentro de cada tramo de goles esperados, de
+paridad entre los equipos y de marcadores bajos: las diferencias quedan dentro
+del ruido (±0.02 con 1.500–2.800 partidos por tramo; solo se separan los dos
+extremos de goles esperados, con 109 y 257 partidos). Se esperaba poco, pero se
+probaron las tres variantes del plan:
+
+* **6. ρ dependiente de las λ**: `rho_i = rho + rho1·(log(λh·λa) − 0.9)`, ajustado
+  junto con todo lo demás (con su gradiente analítico).
+* **7. Inflación de la diagonal** (Karlis y Ntzoufras, 2003): los marcadores
+  empatados se multiplican por `1 + θ`, con θ estimado por máxima
+  verosimilitud en una segunda etapa, con las λ ya fijas.
+* **8. Poisson bivariado con covarianza constante**: `X = A + C`, `Y = B + C`
+  con A, B y C Poisson independientes; las medias de goles no cambian pero los
+  dos marcadores quedan correlacionados. La covarianza se estima en una segunda
+  etapa y sustituye a la corrección τ.
+
+Las variantes 7 y 8 se estiman en dos etapas, no en conjunto con el resto: es
+una aproximación (no es el MLE conjunto) que evita derivar el gradiente de la
+normalización, y está documentada en el código.
+
+**Resultado** (barrido sobre desarrollo, reajuste cada 28 días):
+
+| variante | ΔRPS contra la base (ee) | LogLoss |
+|---|---|---|
+| 6. ρ(λ) | −0.00000 (0.00003) | 0.9744 |
+| 7. diagonal | +0.00007 (0.00003) | 0.9746 |
+| 8. covarianza | −0.00010 (0.00003) | 0.9741 |
+
+La 8 se confirmó con reajuste cada 7 días y bootstrap (sin hiperparámetros que
+elegir, así que no hay sesgo de selección más allá de haber probado tres
+variantes):
+
+| métrica | base | experimento 8 | diferencia (IC 95%) |
+|---|---|---|---|
+| RPS | 0.19743 | 0.19733 | −0.00010 [−0.00016, −0.00004] |
+| LogLoss | 0.9734 | 0.9731 | −0.00029 [−0.00067, +0.00010] |
+| Brier 1X2 | 0.5789 | 0.5787 | −0.00018 [−0.00040, +0.00005] |
+| Brier +2.5 goles | 0.2477 | 0.2477 | −0.00003 [−0.00009, +0.00004] |
+| Brier ambos marcan | 0.2488 | 0.2488 | +0.00003 [−0.00005, +0.00011] |
+| ECE 1X2 | 0.0112 | 0.0099 | |
+| ECE ambos marcan | 0.0111 | 0.0135 | |
+
+**Decisión.** 6 y 7 rechazados. 8 **aceptado** por la regla del intervalo de
+RPS, pero es una mejora de una décima de milésima que no se confirma en
+LogLoss ni en Brier, y la calibración de ambos marcan empeora levemente. En
+otras palabras: la hipótesis 1 (el empate está infravalorado) **queda
+descartada**; la covarianza solo redistribuye algo de masa entre marcadores
+sin cambiar la probabilidad de empate. El código de 6 y 7 quedó archivado en
+la rama local `rechazado/exp6-empate-rho-lambda-diagonal`.

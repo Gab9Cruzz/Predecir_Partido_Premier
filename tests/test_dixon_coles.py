@@ -5,7 +5,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from futbol.modelo.dixon_coles import DixonColes, _objetivo_y_gradiente, _Problema
+from futbol.modelo.dixon_coles import (
+    DixonColes,
+    _matriz_bivariada,
+    _objetivo_y_gradiente,
+    _Problema,
+)
 
 
 def _datos_del_objetivo(partidos, xi: float = 0.0018):
@@ -137,3 +142,51 @@ def test_penalizar_mas_el_estilo_lo_encoge_sin_tocar_la_fuerza(partidos_sintetic
     assert estilo(duro).mean() < 0.3 * estilo(suave).mean()
     assert fuerza(duro).mean() > 0.8 * fuerza(suave).mean()
     assert duro.hiperparametros()["reg_estilo"] == 50.0
+
+
+# ------------------------------------------------------------ Poisson bivariado
+
+def test_la_covarianza_cero_es_dos_poisson_independientes():
+    from scipy.stats import poisson as pois
+    m = _matriz_bivariada(1.4, 1.1, 0.0, 10)
+    np.testing.assert_allclose(m, np.outer(pois.pmf(np.arange(11), 1.4), pois.pmf(np.arange(11), 1.1)))
+
+
+def test_el_poisson_bivariado_conserva_las_medias_y_agrega_empates():
+    independiente = _matriz_bivariada(1.4, 1.1, 0.0, 12)
+    bivariada = _matriz_bivariada(1.4, 1.1, 0.25, 12)
+    assert bivariada.sum() == pytest.approx(1.0, abs=1e-6)
+    goles = np.arange(13)
+    assert (bivariada.sum(axis=1) @ goles) == pytest.approx(1.4, abs=1e-4)
+    assert (bivariada.sum(axis=0) @ goles) == pytest.approx(1.1, abs=1e-4)
+    assert np.trace(bivariada) > np.trace(independiente)
+
+
+def test_la_covarianza_se_recupera_de_datos_bivariados():
+    """Goles generados con una covarianza conocida: el modelo la encuentra."""
+    from datetime import date, timedelta
+
+    from conftest import crear_partido
+    rng = np.random.default_rng(4)
+    equipos = [f"E{i}" for i in range(8)]
+    partidos = []
+    for k in range(6000):
+        a, b = rng.choice(8, size=2, replace=False)
+        comun = rng.poisson(0.25)
+        partidos.append(crear_partido(date(2018, 8, 1) + timedelta(days=k // 6), equipos[a],
+                                      equipos[b], int(rng.poisson(1.15) + comun),
+                                      int(rng.poisson(0.85) + comun)))
+    modelo = DixonColes(xi=0.0, poisson_bivariado=True).ajustar(partidos)
+    assert modelo.covarianza == pytest.approx(0.25, abs=0.06)
+    assert modelo.hiperparametros()["poisson_bivariado"] is True
+    base = DixonColes(xi=0.0).ajustar(partidos)
+    assert modelo.predecir("E0", "E1", estricto=True).prob_empate > \
+        base.predecir("E0", "E1", estricto=True).prob_empate - 0.005
+
+
+def test_el_modelo_bivariado_da_matrices_validas_y_el_base_no_cambia(partidos_sinteticos):
+    modelo = DixonColes(poisson_bivariado=True).ajustar(partidos_sinteticos)
+    pred = modelo.predecir("Sup0", "Sup3", liga="E0", estricto=True)
+    assert pred.matriz.sum() == pytest.approx(1.0, abs=1e-12) and (pred.matriz >= 0).all()
+    assert 0 < modelo.covarianza < 0.4
+    assert DixonColes().ajustar(partidos_sinteticos).covarianza == 0.0

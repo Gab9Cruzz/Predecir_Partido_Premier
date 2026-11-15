@@ -52,7 +52,8 @@ from dataclasses import dataclass, field
 from datetime import date
 
 import numpy as np
-from scipy.optimize import minimize
+from scipy.optimize import minimize, minimize_scalar
+from scipy.special import gammaln
 from scipy.stats import poisson
 
 from futbol.fuentes.base import Partido, buscar_equipo
@@ -252,16 +253,62 @@ def _objetivo_y_gradiente(theta: np.ndarray, problema: _Problema) -> tuple[float
     return float(objetivo), grad
 
 
+def _matriz_bivariada(lh: float, la: float, covarianza: float, max_goles: int) -> np.ndarray:
+    """Matriz de marcadores del Poisson bivariado con covarianza `covarianza`.
+
+    X = A + C, Y = B + C con A, B, C Poisson independientes de medias
+    lh - cov, la - cov y cov: las medias marginales siguen siendo lh y la, pero
+    los dos marcadores quedan correlacionados (mas empates y mas goleadas)."""
+    cov = min(covarianza, 0.95 * min(lh, la))
+    l1, l2 = lh - cov, la - cov
+    n = max_goles + 1
+    x = np.arange(n)
+    base = np.outer(poisson.pmf(x, l1), poisson.pmf(x, l2)) * np.exp(-cov)
+    if cov <= 0:
+        return base
+    # sum_k C(x,k) C(y,k) k! (cov / (l1 l2))^k, termino a termino
+    razon = cov / (l1 * l2)
+    termino = np.ones((n, n))
+    suma = np.ones((n, n))
+    xs, ys = np.meshgrid(x, x, indexing="ij")
+    for k in range(1, n):
+        termino = termino * (xs - k + 1).clip(min=0) * (ys - k + 1).clip(min=0) / k * razon
+        suma = suma + termino
+    return base * suma
+
+
+def _log_pmf_bivariada(gl: np.ndarray, gv: np.ndarray, l1: np.ndarray, l2: np.ndarray,
+                       cov: np.ndarray) -> np.ndarray:
+    """log P(gl, gv) del Poisson bivariado, vectorizado sobre partidos."""
+    razon = cov / (l1 * l2)
+    termino = np.ones_like(l1)
+    suma = np.ones_like(l1)
+    for k in range(1, int(min(gl.max(), gv.max())) + 1):
+        termino = termino * np.clip(gl - k + 1, 0, None) * np.clip(gv - k + 1, 0, None) / k * razon
+        suma = suma + termino
+    return (-(l1 + l2 + cov) + gl * np.log(l1) + gv * np.log(l2)
+            - gammaln(gl + 1) - gammaln(gv + 1) + np.log(suma))
+
+
 class DixonColes:
     """Ajusta el modelo sobre una lista de partidos y predice partidos nuevos."""
 
     def __init__(self, xi: float = XI_POR_DEFECTO,
                  regularizacion: float = REGULARIZACION_POR_DEFECTO,
                  max_goles: int = MAX_GOLES,
-                 regularizacion_estilo: float | None = None):
+                 regularizacion_estilo: float | None = None,
+                 poisson_bivariado: bool = False):
         """regularizacion_estilo: si se pasa, `regularizacion` penaliza solo la
         fuerza del equipo (ataque + defensa) y este valor su estilo (ataque -
-        defensa). Con el mismo valor en los dos equivale al modelo base."""
+        defensa). Con el mismo valor en los dos equivale al modelo base.
+
+        poisson_bivariado: en la prediccion, los goles de los dos equipos
+        siguen un Poisson bivariado con covarianza constante (estimada despues
+        del ajuste principal, con las lambdas ya fijas) en lugar de la
+        correccion tau de Dixon-Coles. Las medias de goles no cambian; si los
+        marcadores, que quedan algo correlacionados (Karlis y Ntzoufras, 2003)."""
+        self.poisson_bivariado = poisson_bivariado
+        self.covarianza = 0.0
         self.xi = xi
         self.regularizacion = regularizacion
         self.regularizacion_estilo = regularizacion_estilo
@@ -355,9 +402,28 @@ class DixonColes:
         self.ventaja_local = float(res.x[2 * n])
         self.rho = float(res.x[2 * n + 1])
         self.mu = res.x[2 * n + 2:]
+        if self.poisson_bivariado:
+            self._ajustar_covarianza(idx_local, idx_visit, idx_liga, gl, gv, peso)
         self.convergio = bool(res.success)
         self.log_verosimilitud = float(-res.fun)
         return self
+
+    def _ajustar_covarianza(self, idx_local, idx_visit, idx_liga, gl, gv, peso) -> None:
+        """Covarianza del Poisson bivariado por maxima verosimilitud, con las
+        lambdas ya ajustadas, solo sobre los partidos que todavia pesan algo
+        (el resto no mueve el resultado y encarece el ajuste)."""
+        usar = peso > 0.05
+        i, j, k = idx_local[usar], idx_visit[usar], idx_liga[usar]
+        x, y, w = gl[usar], gv[usar], peso[usar]
+        lh = np.exp(self.mu[k] + self.ataque[i] - self.defensa[j] + self.ventaja_local)
+        la = np.exp(self.mu[k] + self.ataque[j] - self.defensa[i])
+        tope = 0.95 * np.minimum(lh, la)
+
+        def perdida(cov: float) -> float:
+            c = np.minimum(cov, tope)
+            return float(-(w * _log_pmf_bivariada(x, y, lh - c, la - c, c)).sum())
+
+        self.covarianza = float(minimize_scalar(perdida, bounds=(1e-6, 0.4), method="bounded").x)
 
     # --------------------------------------------------------------- prediccion
 
@@ -450,15 +516,18 @@ class DixonColes:
 
         n = self.max_goles + 1
         goles = np.arange(n)
-        pmf_local = poisson.pmf(goles, lh)
-        pmf_visit = poisson.pmf(goles, la)
-        matriz = np.outer(pmf_local, pmf_visit)
+        if self.poisson_bivariado:
+            matriz = _matriz_bivariada(lh, la, self.covarianza, self.max_goles)
+        else:
+            pmf_local = poisson.pmf(goles, lh)
+            pmf_visit = poisson.pmf(goles, la)
+            matriz = np.outer(pmf_local, pmf_visit)
 
-        # Correccion de marcadores bajos.
-        matriz[0, 0] *= 1.0 - lh * la * self.rho
-        matriz[0, 1] *= 1.0 + lh * self.rho
-        matriz[1, 0] *= 1.0 + la * self.rho
-        matriz[1, 1] *= 1.0 - self.rho
+            # Correccion de marcadores bajos.
+            matriz[0, 0] *= 1.0 - lh * la * self.rho
+            matriz[0, 1] *= 1.0 + lh * self.rho
+            matriz[1, 0] *= 1.0 + la * self.rho
+            matriz[1, 1] *= 1.0 - self.rho
         matriz = np.maximum(matriz, 0.0)
         matriz /= matriz.sum()
 
@@ -505,6 +574,8 @@ class DixonColes:
     def hiperparametros(self) -> dict:
         """Lo que define a este modelo (para registrar con que version se predijo)."""
         hp = {"xi": self.xi, "reg": self.regularizacion}
+        if self.poisson_bivariado:
+            hp["poisson_bivariado"] = True
         if self.regularizacion_estilo is not None:
             hp["reg_estilo"] = self.regularizacion_estilo
         return hp
