@@ -49,6 +49,9 @@ probabilidades 1X2 juntas.
 | 11 | Reajuste de `xi` y de la regularización sobre la estructura aceptada (2 + 8) | 8.318 | 0.19714 (xi 0.0018) | `xi` 0.0025 contra la configuración 13: −0.00013 [−0.00036, +0.00010] | 0.9710 | 0.0103 | **sin cambios** | Ningún valor se separa del ruido; los actuales (xi 0.0018, 0.5 / 16) se mantienen |
 | 12 | Revalidación de `CORRECCION_ASCENSO` con solo desarrollo | 8.318 | 0.19746 \* | sin corrección: +0.00016 (ee 0.00014); estimada: +0.00005 (ee 0.00004) \* | 0.9732 | — | **sin cambios** | La constante actual es compatible con la reestimada y mejor que no corregir; se conserva |
 | 13 | **Configuración final** = 2 + 8 (fuerza 0.5, estilo 16, Poisson bivariado, xi 0.0018) | 8.318 | 0.19714 | −0.00029 [−0.00055, −0.00004] | 0.9722 | 0.0078 | **adoptada** | Es el modelo por defecto desde este punto; las filas 2 y 8 se suman casi exactamente |
+| 14 | Calibración 1X2 por temperatura, walk-forward (sobre la config. final) | 7.220 | — | +0.00002 [−0.00011, +0.00015] | — | 0.0081 → 0.0083 | **rechazado** | El modelo final ya está calibrado; con el base daba −0.00027 [−0.00058, +0.00004] |
+| 15 | Calibración de +2.5 goles y de ambos marcan (Platt / isotónica) | 7.220 | — | Brier +2.5: −0.00001 [−0.00056, +0.00052] (Platt) | — | ECE +2.5: 0.0171 → 0.0093 | **rechazado** | Baja el ECE pero no el Brier; la isotónica empeora ambos marcan (+0.00063) |
+| 16 | Mezclar modelo y mercado (regresión logística, walk-forward) | 6.840 | 0.1934 (mezcla) / 0.1932 (mercado) | mezcla − mercado: +0.00019 [−0.00009, +0.00047] | — | — | **rechazado** | Peso del modelo ≈ 0.14 (0.06 contra el cierre); la mezcla no le gana al mercado |
 
 ## Línea base en detalle (fila 1)
 
@@ -376,3 +379,53 @@ sin llegar a la meta de +0.002. Dos de los tres hiperparámetros de la
 configuración (0.5 y 16) y la decisión de probar tres variantes del empate se
 tomaron mirando estas mismas temporadas, así que el hold-out va a mostrar una
 mejora menor o nula.
+
+## Fase 3 — calibración post-hoc y combinación con el mercado (rechazadas)
+
+Todo es walk-forward por temporada: la corrección de cada temporada se ajusta
+solo con las predicciones (ya fuera de muestra) y los resultados de las
+temporadas anteriores. Se necesitan 3 temporadas de pasado, así que se evalúan
+7.220 de los 8.318 partidos. `scripts/analizar_postproceso.py` lo reproduce.
+
+| qué | modelo base | modelo final |
+|---|---|---|
+| **Temperatura 1X2**, ΔRPS | −0.00027 [−0.00058, +0.00004] | +0.00002 [−0.00011, +0.00015] |
+| ECE 1X2 antes → después | 0.0118 → 0.0076 | 0.0081 → 0.0083 |
+| **Platt +2.5**, ΔBrier | −0.00034 [−0.00123, +0.00054] | −0.00001 [−0.00056, +0.00052] |
+| ECE +2.5 antes → después | 0.0263 → 0.0107 | 0.0171 → 0.0093 |
+| **Isotónica +2.5**, ΔBrier | −0.00057 [−0.00134, +0.00021] | +0.00011 [−0.00043, +0.00063] |
+| **Platt ambos marcan**, ΔBrier | −0.00017 [−0.00058, +0.00026] | +0.00011 [−0.00015, +0.00036] |
+| **Isotónica ambos marcan**, ΔBrier | −0.00011 [−0.00043, +0.00021] | **+0.00063 [+0.00004, +0.00123]** (empeora) |
+
+Lectura: sobre el modelo base, la calibración hubiera dado una mejora pequeña y
+no demostrable; las correcciones estructurales (experimentos 2 y 8) ya capturan
+lo que corregía, y sobre el modelo final la temperatura no hace nada. En los
+mercados de goles el ECE sí baja con Platt, pero el Brier no se mueve: se
+estaría acomodando la forma de la curva sin ganar poder de predicción.
+
+**Mezcla con el mercado** (regresión logística condicional entre las
+probabilidades del modelo y las del mercado, 1X2; y logit para +2.5):
+
+| | modelo base | modelo final |
+|---|---|---|
+| Cuota pre-partido (6.840 partidos): peso del modelo / del mercado | 0.12 / 0.93 | 0.14 / 0.91 |
+| RPS: mezcla / mercado | 0.1934 / 0.1932 | 0.1934 / 0.1932 |
+| mezcla − mercado, RPS | +0.00019 [−0.00008, +0.00045] | +0.00019 [−0.00009, +0.00047] |
+| mezcla − modelo solo, RPS | −0.00317 [−0.00419, −0.00215] | −0.00293 [−0.00391, −0.00197] |
+| Cuota de cierre (3.040): peso del modelo | 0.09 | 0.06 |
+| mezcla − cierre, RPS | +0.00035 [+0.00009, +0.00060] | +0.00035 [+0.00012, +0.00059] |
+| +2.5 goles: peso del modelo en el logit | −0.03 | 0.01 |
+| mezcla − mercado, Brier (+2.5) | +0.00030 [+0.00009, +0.00052] | +0.00030 [+0.00007, +0.00053] |
+
+**Conclusión: el modelo no aporta información que el mercado no tenga.** Con la
+cuota de cierre el peso óptimo del modelo es ≈ 0.06 (en algunas temporadas,
+negativo) y mezclar empeora de forma demostrable; con la pre-partido es ≈ 0.14
+y la mezcla empata con el mercado, no lo supera. En los totales de goles el
+peso del modelo es 0.0. La mezcla sí mejora al modelo solo (−0.003 de RPS), y
+eso es lo único que dice: que el mercado es mejor, no que se pueda sumar algo.
+Ninguna de las correcciones se adopta; no entran en `predecir.py`.
+
+**Cuotas de más/menos 2.5 goles.** Se usaron para medir el mercado de totales:
+Brier del mercado 0.2445 contra 0.2463 del modelo final (ECE 0.005 contra
+0.017). Es la mayor distancia que queda entre el modelo y el mercado en
+términos de calibración.

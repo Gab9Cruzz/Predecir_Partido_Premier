@@ -12,13 +12,13 @@ import numpy as np
 
 # Cuanto tienen que discrepar modelo y mercado (en puntos de probabilidad, en
 # la salida donde mas difieren) para avisar. Salen del backtest de desarrollo
-# (7.980 partidos con cuota, modelo base):
-#   * discrepan >= 10 puntos en el 13% de los partidos; en ellos el mercado
-#     tuvo mejor RPS en el 64% de los casos (0.1785 contra 0.1900);
-#   * discrepan >= 15 puntos en el 2,8%; ahi el mercado gano el 66% de las
-#     veces (0.1695 contra 0.1934), y la frecuencia real quedo mas cerca de la
-#     probabilidad del mercado (63,3%) que de la del modelo (50,4%).
-# Se recalculan en la evaluacion final (docs/experimentos.md).
+# con el modelo final (7.980 partidos con cuota):
+#   * discrepan >= 10 puntos en el 11,6% de los partidos; en ellos el mercado
+#     tuvo mejor RPS en el 61% de los casos (0.1920 contra 0.2043);
+#   * discrepan >= 15 puntos en el 2,4%; ahi el mercado gano el 62% de las
+#     veces (0.1907 contra 0.2146), y la frecuencia real (54,8%) quedo mas cerca
+#     de la probabilidad del mercado (53,9%) que de la del modelo (50,2%).
+# Ver docs/experimentos.md.
 UMBRAL_DISCREPANCIA = 0.10
 UMBRAL_DISCREPANCIA_FUERTE = 0.15
 
@@ -57,10 +57,10 @@ def aviso_discrepancia(p_modelo, p_mercado, etiquetas: tuple[str, str, str]) -> 
     return (
         f"{'DISCREPANCIA FUERTE' if fuerte else 'Discrepancia'}: en '{etiquetas[k]}' el modelo "
         f"da {p_modelo[k]:.0%} y el mercado {p_mercado[k]:.0%} ({dif * 100:+.0f} puntos). "
-        + ("En el backtest, con diferencias de 15 puntos o mas, el mercado acerto mas el 66% de "
+        + ("En el backtest, con diferencias de 15 puntos o mas, el mercado acerto mas el 62% de "
            "las veces: es mucho mas probable que se equivoque el modelo (una lesion, una rotacion "
            "o una baja que el modelo no ve)."
            if fuerte else
-           "En el backtest, con diferencias de 10 puntos o mas, el mercado acerto mas el 64% de "
+           "En el backtest, con diferencias de 10 puntos o mas, el mercado acerto mas el 61% de "
            "las veces.")
     )
