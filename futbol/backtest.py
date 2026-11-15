@@ -25,8 +25,11 @@ El mercado es un rival durisimo. Quedarse cerca ya es un buen resultado.
 
 from __future__ import annotations
 
+from bisect import bisect_left
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from itertools import repeat
 
 import numpy as np
 
@@ -156,6 +159,39 @@ def _calibracion(probs: np.ndarray, reales: np.ndarray, n_tramos: int = 5) -> li
     return salida
 
 
+# Estado de cada proceso trabajador: el historico se manda UNA vez por proceso
+# (no una vez por reajuste) y cada tarea solo lleva la fecha de corte.
+_JUGADOS: list[Partido] = []
+_FECHAS: list[date] = []
+
+
+def _iniciar_trabajador(jugados: list[Partido]) -> None:
+    global _JUGADOS, _FECHAS
+    _JUGADOS = jugados
+    _FECHAS = [p.fecha for p in jugados]
+
+
+def _ajustar_hasta(fecha: date, config: dict) -> DixonColes | None:
+    """Modelo ajustado con los partidos ESTRICTAMENTE anteriores a `fecha`.
+    None si no hay partidos suficientes."""
+    historico = _JUGADOS[:bisect_left(_FECHAS, fecha)]
+    try:
+        return DixonColes(**config).ajustar(historico, referencia=fecha)
+    except ValueError:
+        return None
+
+
+def _fechas_de_ajuste(a_evaluar: list[Partido], refit_cada_dias: int) -> list[date]:
+    """Fechas en las que el backtest reajusta el modelo: la del primer
+    partido y luego la de cada partido que cae `refit_cada_dias` o mas
+    despues del ultimo reajuste."""
+    fechas: list[date] = []
+    for partido in a_evaluar:
+        if not fechas or (partido.fecha - fechas[-1]).days >= refit_cada_dias:
+            fechas.append(partido.fecha)
+    return fechas
+
+
 def _fila_detalle(partido: Partido, pred: Prediccion, modelo: DixonColes) -> dict:
     """Todo lo que hace falta saber de un partido evaluado, para
     futbol/evaluacion.py. Las probabilidades de mercado 1x2 pre-partido
@@ -204,7 +240,8 @@ def ejecutar(partidos: list[Partido], xi: float = XI_POR_DEFECTO,
              evaluar_ligas: set[str] | None = None,
              correccion_ascenso: tuple[float, float] | None = None,
              liga_ascenso: str = "E0", liga_inferior_ascenso: str = "E1",
-             evaluar_temporadas: set[str] | None = None) -> ResultadoBacktest:
+             evaluar_temporadas: set[str] | None = None,
+             opciones: dict | None = None, procesos: int = 1) -> ResultadoBacktest:
     """Backtest walk-forward.
 
     dias_minimos     dias de historico que se reservan para entrenar antes de
@@ -229,6 +266,11 @@ def ejecutar(partidos: list[Partido], xi: float = XI_POR_DEFECTO,
                      futbol/evaluacion.py). Igual que con evaluar_ligas, el
                      resto se sigue usando para entrenar -- siempre y solo
                      lo anterior a cada partido.
+    opciones         argumentos extra para DixonColes (los experimentos de
+                     docs/experimentos.md). Vacio = el modelo base.
+    procesos         cuantos procesos usar para los reajustes. Cada reajuste
+                     es independiente de los demas, asi que se reparten sin
+                     cambiar ningun resultado: es solo mas rapido.
     """
     jugados = sorted([p for p in partidos if p.jugado], key=lambda p: p.fecha)
     if not jugados:
@@ -259,6 +301,17 @@ def ejecutar(partidos: list[Partido], xi: float = XI_POR_DEFECTO,
     apuestas: list[dict] = []
     detalle: list[dict] = []
 
+    config = {"xi": xi, "regularizacion": regularizacion, **(opciones or {})}
+    fechas = _fechas_de_ajuste(a_evaluar, refit_cada_dias)
+    _iniciar_trabajador(jugados)    # tambien en este proceso: hace falta si algun ajuste falla
+    if procesos > 1:
+        with ProcessPoolExecutor(procesos, initializer=_iniciar_trabajador,
+                                 initargs=(jugados,)) as pool:
+            ajustados = dict(zip(fechas, pool.map(_ajustar_hasta, fechas, repeat(config),
+                                                  chunksize=4)))
+    else:
+        ajustados = {}     # secuencial: se ajusta sobre la marcha, sin guardar todo
+
     modelo: DixonColes | None = None
     ultimo_ajuste: date | None = None
     sin_historico = 0
@@ -270,14 +323,11 @@ def ejecutar(partidos: list[Partido], xi: float = XI_POR_DEFECTO,
             or (partido.fecha - ultimo_ajuste).days >= refit_cada_dias
         )
         if necesita_ajuste:
-            historico = [p for p in jugados if p.fecha < partido.fecha]
-            try:
-                modelo = DixonColes(xi=xi, regularizacion=regularizacion).ajustar(
-                    historico, referencia=partido.fecha
-                )
-                ultimo_ajuste = partido.fecha
-            except ValueError:
+            nuevo = (ajustados[partido.fecha] if partido.fecha in ajustados
+                     else _ajustar_hasta(partido.fecha, config))
+            if nuevo is None:
                 continue
+            modelo, ultimo_ajuste = nuevo, partido.fecha
 
         if modelo is None:
             continue

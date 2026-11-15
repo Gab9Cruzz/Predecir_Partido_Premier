@@ -49,3 +49,11 @@ def test_el_holdout_exige_confirmacion_explicita(parser, capsys):
 def test_un_comando_desconocido_se_rechaza(parser):
     with pytest.raises(SystemExit):
         parser.parse_args(["apostar"])
+
+
+def test_las_opciones_experimentales_se_interpretan_como_numeros_o_texto():
+    assert predecir._parsear_opciones(None) == {}
+    assert predecir._parsear_opciones(["a=2", "b=0.5", "c=None", "d=True", "e=hola"]) == {
+        "a": 2, "b": 0.5, "c": None, "d": True, "e": "hola"}
+    with pytest.raises(ValueError):
+        predecir._parsear_opciones(["sin_igual"])

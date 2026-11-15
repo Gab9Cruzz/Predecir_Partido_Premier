@@ -19,6 +19,7 @@ BD_SQLITE/actualizar_resultados.py, que se corren aparte.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import sqlite3
 import sys
@@ -360,6 +361,21 @@ def cmd_proximos(args) -> None:
     print("  recien ascendido, por no tener cuotas disponibles.\n")
 
 
+def _parsear_opciones(pares: list[str] | None) -> dict:
+    """['clave=valor', ...] -> {clave: valor}. El valor se interpreta como
+    numero, True/False/None si lo es, y como texto en cualquier otro caso."""
+    opciones = {}
+    for par in pares or []:
+        clave, separador, valor = par.partition("=")
+        if not separador or not clave:
+            raise ValueError(f"--opcion espera clave=valor, no {par!r}")
+        try:
+            opciones[clave.strip()] = ast.literal_eval(valor.strip())
+        except (ValueError, SyntaxError):
+            opciones[clave.strip()] = valor.strip()
+    return opciones
+
+
 def cmd_evaluar(args) -> None:
     """Cruza las predicciones registradas con los resultados reales."""
     conn = sqlite3.connect(bd_local.DB_PATH)
@@ -414,6 +430,8 @@ def cmd_backtest(args) -> None:
     print(f"xi={args.xi}  regularizacion={args.regularizacion}  "
           f"reajuste cada {args.refit} dias  "
           f"correccion de ascenso={CORRECCION_ASCENSO}")
+    if args.opcion:
+        print(f"opciones del modelo: {_parsear_opciones(args.opcion)}")
     if temporadas is not None:
         nombre = "desarrollo" if args.protocolo == "dev" else "HOLD-OUT"
         print(f"Protocolo: {nombre} -- se puntuan las temporadas "
@@ -424,6 +442,7 @@ def cmd_backtest(args) -> None:
         dias_minimos=args.dias_minimos, refit_cada_dias=args.refit,
         umbral_ev=args.umbral_ev, evaluar_ligas={LIGA_PREDICCION},
         correccion_ascenso=CORRECCION_ASCENSO, evaluar_temporadas=temporadas,
+        opciones=_parsear_opciones(args.opcion), procesos=args.procesos,
     )
     print()
     print(resultado.texto())
@@ -523,6 +542,12 @@ def construir_parser() -> argparse.ArgumentParser:
                     help="obligatorio junto a --protocolo holdout")
     sp.add_argument("--guardar", metavar="CSV",
                     help="guarda el detalle por partido (para comparar corridas)")
+    sp.add_argument("--procesos", type=int, default=1,
+                    help="procesos en paralelo para los reajustes (no cambia el "
+                         "resultado, solo lo acelera)")
+    sp.add_argument("--opcion", action="append", metavar="CLAVE=VALOR",
+                    help="opcion experimental del modelo, repetible (ver "
+                         "docs/experimentos.md). Sin ellas se usa el modelo base")
     sp.add_argument("--comparar", metavar="CSV",
                     help="compara contra un detalle guardado antes: diferencia "
                          "de RPS/LogLoss/Brier con IC bootstrap del 95%%")

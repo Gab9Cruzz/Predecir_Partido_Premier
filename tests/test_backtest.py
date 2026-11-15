@@ -99,3 +99,20 @@ def test_el_detalle_trae_el_mercado_y_probabilidades_validas(resultado):
 def test_sin_partidos_suficientes_avisa(partidos_sinteticos):
     with pytest.raises(ValueError, match="para evaluar"):
         backtest.ejecutar(partidos_sinteticos, **OPCIONES, evaluar_temporadas={"1990/1991"})
+
+
+def test_repartir_los_reajustes_entre_procesos_no_cambia_ningun_resultado(partidos_sinteticos,
+                                                                          resultado):
+    en_paralelo = backtest.ejecutar(partidos_sinteticos, **OPCIONES, procesos=2)
+    assert en_paralelo.detalle == resultado.detalle
+
+
+def test_las_fechas_de_reajuste_siguen_la_regla_de_siempre(partidos_sinteticos):
+    a_evaluar = [p for p in partidos_sinteticos if p.liga == "E0"][-40:]
+    fechas = backtest._fechas_de_ajuste(a_evaluar, 7)
+    assert fechas[0] == a_evaluar[0].fecha
+    assert all((b - a).days >= 7 for a, b in zip(fechas, fechas[1:]))
+    # Entre dos reajustes no se pasa del primer partido que cumple el plazo.
+    for a, b in zip(fechas, fechas[1:]):
+        previos = [p.fecha for p in a_evaluar if a < p.fecha < b]
+        assert all((f - a).days < 7 for f in previos)
