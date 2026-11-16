@@ -5,6 +5,7 @@ Uso rapido:
     python predecir.py equipos
     python predecir.py partido --local Arsenal --visitante Chelsea
     python predecir.py proximos
+    python predecir.py --all                    # toda la proxima fecha (jornada)
     python predecir.py ratings
     python predecir.py backtest
     python predecir.py proximos --registrar     # guarda las predicciones
@@ -325,6 +326,12 @@ def cmd_ratings(args) -> None:
 
 def cmd_proximos(args) -> None:
     proximos = bd_local.cargar_proximos()
+    if getattr(args, "jornada", False):
+        proximos = bd_local.siguiente_jornada(proximos)
+        if not proximos:
+            print("\nNo hay siguiente fecha cargada. Corre "
+                  "'python BD_SQLITE/actualizar_resultados.py' para traer el calendario.\n")
+            return
     if not proximos:
         print("\nNo hay proximos partidos en la base. Corre "
               "'python BD_SQLITE/actualizar_resultados.py' para traerlos "
@@ -334,7 +341,11 @@ def cmd_proximos(args) -> None:
     modelo, partidos, ascendidos = _cargar_modelo(args)
     temporada_actual = _temporada_actual(partidos)
 
-    print(f"\n{len(proximos)} proximos partidos de Premier League\n")
+    if getattr(args, "jornada", False):
+        print(f"\nProxima fecha de Premier League: {len(proximos)} partidos, "
+              f"del {proximos[0].fecha} al {proximos[-1].fecha}\n")
+    else:
+        print(f"\n{len(proximos)} proximos partidos de Premier League\n")
     print(BARRA)
     print(f"  Premier League (Inglaterra)")
     print(BARRA)
@@ -604,6 +615,8 @@ def construir_parser() -> argparse.ArgumentParser:
     sp.add_argument("--registrar", action="store_true",
                     help="guarda las predicciones en la base (tabla `predicciones`) "
                          "para evaluarlas despues con el comando 'evaluar'")
+    sp.add_argument("--jornada", action="store_true",
+                    help="solo la proxima fecha (jornada) completa; atajo: predecir.py --all")
     sp.set_defaults(func=cmd_proximos)
 
     sp = sub.add_parser("evaluar", help="evalua las predicciones registradas contra "
@@ -647,8 +660,15 @@ def construir_parser() -> argparse.ArgumentParser:
     return p
 
 
+def traducir_atajos(argv: list[str]) -> list[str]:
+    """`--all [opciones]` es un atajo de `proximos --jornada [opciones]`."""
+    if argv and argv[0] == "--all":
+        return ["proximos", "--jornada", *argv[1:]]
+    return argv
+
+
 def main() -> None:
-    args = construir_parser().parse_args()
+    args = construir_parser().parse_args(traducir_atajos(sys.argv[1:]))
     try:
         args.func(args)
     except KeyError as exc:

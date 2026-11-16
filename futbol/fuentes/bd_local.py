@@ -22,7 +22,7 @@ tarjetas), que `Partido` todavia no tiene donde guardar.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from futbol.fuentes.base import Partido
@@ -144,3 +144,34 @@ def cargar_proximos(db_path: Path = DB_PATH) -> list[Partido]:
         conn.close()
 
     return [_fila_a_partido(f) for f in filas]
+
+
+# Una jornada de Premier se juega en pocos dias seguidos (viernes a lunes, o
+# martes a jueves entre semana). Pasado este margen desde su primer partido,
+# lo que siga ya es la jornada siguiente.
+DIAS_MAXIMOS_JORNADA = 4
+
+
+def siguiente_jornada(proximos: list[Partido], hoy: date | None = None) -> list[Partido]:
+    """Los partidos de la proxima jornada, dentro de `proximos`.
+
+    La base no guarda el numero de jornada, asi que se deduce: desde el primer
+    partido con fecha de hoy en adelante, se suman partidos mientras ningun
+    equipo repita (cada equipo juega una vez por jornada) y no pasen mas de
+    DIAS_MAXIMOS_JORNADA dias. Los partidos con fecha pasada y sin resultado
+    (aplazados o sin actualizar) no cuentan. Lista vacia si no hay jornada.
+    """
+    hoy = hoy or date.today()
+    futuros = sorted((p for p in proximos if p.fecha >= hoy), key=lambda p: p.fecha)
+    if not futuros:
+        return []
+    inicio = futuros[0].fecha
+    jornada: list[Partido] = []
+    equipos: set[str] = set()
+    for p in futuros:
+        if ((p.fecha - inicio).days > DIAS_MAXIMOS_JORNADA
+                or p.local in equipos or p.visitante in equipos):
+            break
+        jornada.append(p)
+        equipos.update((p.local, p.visitante))
+    return jornada

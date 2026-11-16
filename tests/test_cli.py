@@ -64,3 +64,18 @@ def test_detalle_es_opcional_en_partido_y_proximos(parser):
     assert parser.parse_args(["partido", "--local", "A", "--visitante", "B", "--detalle"]).detalle
     assert parser.parse_args(["proximos", "--detalle"]).detalle
     assert parser.parse_args(["proximos"]).detalle is False
+
+
+def test_all_es_un_atajo_de_la_proxima_jornada(parser):
+    args = parser.parse_args(predecir.traducir_atajos(["--all"]))
+    assert args.func is predecir.cmd_proximos and args.jornada
+    args = parser.parse_args(predecir.traducir_atajos(["--all", "--registrar"]))
+    assert args.jornada and args.registrar
+    assert parser.parse_args(["proximos"]).jornada is False
+
+
+def test_all_sin_fecha_cargada_lo_avisa(monkeypatch, capsys):
+    monkeypatch.setattr(predecir.bd_local, "cargar_proximos", lambda: [])
+    args = predecir.construir_parser().parse_args(predecir.traducir_atajos(["--all"]))
+    args.func(args)
+    assert "No hay siguiente fecha cargada" in capsys.readouterr().out

@@ -96,7 +96,8 @@ Premier 2004/05, 32 de Championship 2002/03 y 160 de Championship 2004/05): sus
 filas traen comas de sobra y el lector anterior las descartaba sin avisar.
 También faltaba la temporada 2026/27 de Championship. Ningún resultado ni cuota
 `1x2` de los partidos que ya estaban cambió con la recarga. La base anterior
-quedó guardada en `BD_SQLITE/futbol_predicciones.respaldo-20261115.db`.
+se respaldó antes de recargar; ese respaldo se eliminó el 15-nov-2026 una vez
+verificada la recarga.
 
 ## 5. Limitaciones conocidas de la fuente
 

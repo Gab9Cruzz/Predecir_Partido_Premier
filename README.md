@@ -204,7 +204,14 @@ métricas de la hoja CSV, sin usar la base.
 
 ```bash
 python predecir.py proximos
+python predecir.py --all        # solo la próxima fecha (jornada) completa
 ```
+
+`--all` es un atajo de `proximos --jornada` y acepta las mismas opciones
+(`--registrar`, `--detalle`). La base no guarda el número de jornada: se deduce
+desde el primer partido de hoy en adelante, sumando partidos mientras ningún
+equipo repita y no pasen más de 4 días. Si no hay ninguno cargado, responde
+"No hay siguiente fecha cargada".
 
 Lee de la base local igual que todo lo demás — cero descargas en vivo desde
 `predecir.py`. Los partidos que todavía no se jugaron quedan en `partidos`
