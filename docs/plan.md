@@ -43,7 +43,8 @@ diagnóstico).
 - Protocolo de evaluación (`futbol/evaluacion.py`) y opciones nuevas de
   `predecir.py backtest`: `--protocolo`, `--guardar`, `--comparar`.
 - Tests con pytest (`tests/`), sin red y sin tocar la base real.
-- `scripts/evaluar_seguimiento.py` y `datos/seguimiento_predicciones.csv`.
+- `scripts/evaluar_seguimiento.py` y `datos/seguimiento_predicciones.csv` (el
+  script se eliminó después: lo reemplaza `predecir.py evaluar`).
 - Docstrings y mensajes desactualizados corregidos.
 - Línea base fijada de nuevo con los datos corregidos.
 

@@ -123,6 +123,7 @@ hoja original se corrigieron dos cosas:
   por bueno. Recalculada con el modelo de ese día era 52,4%.
 
 `Fecha registro` es el día en que se anotó la fila, no el del partido: en 10
-filas es uno o dos días posterior al partido. `scripts/evaluar_seguimiento.py`
-recalcula todas las métricas desde las probabilidades y los goles, sin usar las
-columnas de "acierto" de la hoja.
+filas es uno o dos días posterior al partido. Las columnas de "acierto" de la
+hoja no se usan: `scripts/importar_seguimiento.py` la pasa a la tabla
+`predicciones` y `predecir.py evaluar` recalcula todo desde las probabilidades y
+los goles.
