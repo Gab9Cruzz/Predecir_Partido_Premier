@@ -64,6 +64,12 @@ python predecir.py evaluar                  # 3. después: métricas en vivo con
 (jornada). Es un atajo de `proximos --jornada` y acepta las mismas opciones
 (`--registrar`, `--detalle`).
 
+Después de la tabla resumen, imprime para cada partido el mismo detalle que
+`partido`: goles esperados, marcadores, otros mercados (doble oportunidad,
+más/menos goles, ambos marcan, hándicap) y, si hay cuotas, la comparación
+modelo vs mercado. Ojo: ese detalle usa las probabilidades del **modelo**; la
+tabla muestra las del mercado. Con `--resumen` sale solo la tabla.
+
 La base no guarda el número de jornada, así que se deduce: desde el primer
 partido de hoy en adelante, se suman partidos mientras ningún equipo repita y
 no pasen más de 4 días. Los aplazados con fecha pasada no cuentan. Si no hay

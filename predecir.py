@@ -363,6 +363,10 @@ def cmd_proximos(args) -> None:
 
     sin_historico: list[str] = []
     con_cuotas = 0
+    # Con --jornada (atajo --all) se muestra, despues de la tabla, el mismo
+    # detalle completo que `partido` para cada encuentro (salvo --resumen).
+    detalle_completo = getattr(args, "jornada", False) and not getattr(args, "resumen", False)
+    detalles: list[tuple] = []
     for p in proximos:
         ajuste_local = _ajuste_ascenso(p.local, temporada_actual, ascendidos)
         ajuste_visitante = _ajuste_ascenso(p.visitante, temporada_actual, ascendidos)
@@ -396,11 +400,19 @@ def cmd_proximos(args) -> None:
             estado = registro.registrar(conn, p, pred, version, fuente)
             estados[estado] = estados.get(estado, 0) + 1
 
+        inc = None
         if args.detalle:
             inc = modelo.incertidumbre(pred.local, pred.visitante, liga=LIGA_PREDICCION,
                                        ajuste_local=ajuste_local,
                                        ajuste_visitante=ajuste_visitante)
             incertidumbres.append((f"{pred.local} vs {pred.visitante}", inc))
+        if detalle_completo:
+            cuotas = ((p.cuota_local, p.cuota_empate, p.cuota_visitante)
+                      if p.tiene_cuotas else None)
+            ascenso = [e for e, aj in ((pred.local, ajuste_local),
+                                       (pred.visitante, ajuste_visitante))
+                       if aj != (0.0, 0.0)]
+            detalles.append((p.fecha, pred, cuotas, inc, ascenso))
 
         enfrentamiento = f"{pred.local} vs {pred.visitante}"
         # Un equipo con pocos partidos tiene el rating muy encogido: su
@@ -444,6 +456,18 @@ def cmd_proximos(args) -> None:
     print("  directamente (fuente=mercado) -- el backtest mostro que predice mejor que")
     print("  el modelo. El resto (fuente=modelo) usa Dixon-Coles con la correccion de")
     print("  recien ascendido, por no tener cuotas disponibles.\n")
+
+    if detalles:
+        print(BARRA)
+        print("  Detalle por partido (probabilidades del MODELO; con cuotas se")
+        print("  compara contra el mercado al final de cada bloque)")
+        print(BARRA)
+        for fecha, pred, cuotas, inc, ascenso in detalles:
+            print(f"\n  fecha: {fecha}")
+            if ascenso:
+                print(f"  correccion de recien ascendido aplicada a: {', '.join(ascenso)}")
+            _mostrar_prediccion(pred, cuotas, incertidumbre=inc)
+        print()
 
 
 def _parsear_opciones(pares: list[str] | None) -> dict:
@@ -616,7 +640,10 @@ def construir_parser() -> argparse.ArgumentParser:
                     help="guarda las predicciones en la base (tabla `predicciones`) "
                          "para evaluarlas despues con el comando 'evaluar'")
     sp.add_argument("--jornada", action="store_true",
-                    help="solo la proxima fecha (jornada) completa; atajo: predecir.py --all")
+                    help="solo la proxima fecha (jornada) completa, con el detalle de "
+                         "cada partido; atajo: predecir.py --all")
+    sp.add_argument("--resumen", action="store_true",
+                    help="con --jornada/--all: solo la tabla, sin el detalle por partido")
     sp.set_defaults(func=cmd_proximos)
 
     sp = sub.add_parser("evaluar", help="evalua las predicciones registradas contra "
