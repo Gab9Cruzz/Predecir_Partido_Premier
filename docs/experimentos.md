@@ -56,6 +56,7 @@ probabilidades 1X2 juntas.
 | 18 | **Línea base de origen móvil** (D-01): configuración actual, Premier 2018/19–2025/26 | 3.040 | 0.2015 (reajuste 7) / 0.2021 (reajuste 28) | referencia de la Fase C; contra el mercado pre-partido +0.0049 [+0.0031, +0.0068], contra el cierre +0.0061 [+0.0041, +0.0082] | — | 0.0063 | referencia | Cada experimento de la Fase C se compara con esta fila; sesgo de selección a su favor en S ≤ 2022/23 (R8) |
 | 19 | Dos escalas de tiempo: nivel de liga y ventaja local con `xi_nivel` ∈ {0.004, 0.008, 0.016} × ridge ∈ {1, 10, 100} (origen móvil) | 3.040 | 0.2015 (reajuste 7) / 0.2021 (reajuste 28) | procedimiento − actual: +0.0000 [−0.0000, +0.0001] (7); +0.0000 [+0.0000, +0.0000] (28) | — | 0.0064 | **rechazado** | El procedimiento elige `actual` en 7 de 8 temporadas (en las 8 con reajuste 28). Adaptar el nivel más rápido empeora el pasado, como en 3 y 5. Código en `rechazado/exp19-dos-escalas` |
 | 20 | **Ponderación temporal mixta**: `peso_corto` ∈ {0.1, 0.25, 0.5} × `xi_corto` ∈ {0.006, 0.012, 0.025} (origen móvil) | 3.040 | 0.2009 (reajuste 7) / 0.2018 (reajuste 28) | procedimiento − actual: −0.0006 [−0.0010, −0.0002] (7); −0.0003 [−0.0006, +0.0000] (28) | — | 0.0091 | **aceptado** | Mejora en los dos subtotales (2018/19–2022/23 −0.0005, 2023/24–2025/26 −0.0007). Para 2026/27 elegiría `peso_corto` 0.5 y `xi_corto` 0.006, en el borde de la rejilla. Sube el ECE 1X2 (0.0063 → 0.0091) |
+| 21 | Empate reciente (diagonal inflada con θ ponderado en el tiempo) | — | — | — | — | — | **no ejecutado por condición** | Sesgo de empates de la línea base positivo en 3 de 7 temporadas (pedía ≥ 6) y agrupado +0.0077 [−0.0086, +0.0235] (pedía IC > 0) |
 
 ## Línea base en detalle (fila 1)
 
@@ -731,3 +732,33 @@ peso combinado.
   año es 0.06 + 0.26 ≈ 0.32 (0.52 en la configuración actual): la memoria
   efectiva se acorta, algo cercano a subir `xi`, que es lo que explora T-C5
   (se ejecuta porque T-C2 se aceptó).
+
+### Empate reciente (fila 21, T-C3) — no ejecutado por condición
+
+La ficha exige, **antes** de escribir código, que con la configuración actual
+el sesgo `proporción real de empates − probabilidad media de empate predicha`
+sea positivo en al menos 6 de las 7 temporadas 2019/20–2025/26, con el IC 95%
+del sesgo agrupado (bootstrap por partido, 10.000, semilla 20261115) entero
+por encima de 0, y positivo también en los partidos de la hoja de T-A3.
+Detalles de la línea base (fila 18, `resultados/origen_movil/`):
+
+| temporada | n | empates reales | empate predicho (7) | sesgo (7) | sesgo (28) |
+|---|---|---|---|---|---|
+| 2019/20 | 380 | 0.2421 | 0.2331 | +0.0090 | +0.0087 |
+| 2020/21 | 380 | 0.2184 | 0.2345 | −0.0161 | −0.0162 |
+| 2021/22 | 380 | 0.2316 | 0.2322 | −0.0006 | −0.0012 |
+| 2022/23 | 380 | 0.2289 | 0.2292 | −0.0002 | −0.0003 |
+| 2023/24 | 380 | 0.2158 | 0.2237 | −0.0079 | −0.0090 |
+| 2024/25 | 380 | 0.2447 | 0.2173 | +0.0274 | +0.0275 |
+| 2025/26 | 380 | 0.2737 | 0.2317 | +0.0420 | +0.0426 |
+| **agrupado** | 2.660 | | | **+0.0077 [−0.0086, +0.0235]** | +0.0074 [−0.0088, +0.0233] |
+
+- T-A3 (`resultados/contrafactual_2026.csv`, configuración final, partidos de
+  la hoja con resultado en la base): 88 partidos, no los 95 de la ficha (los
+  7 del 05-dic no tienen resultado en la base hasta el 03-dic); empates
+  reales 30.7%, predichos 23.0%, sesgo +0.0772: esta parte sí se cumple.
+- Positivos: 3 de 7; el IC agrupado cruza el cero. **La condición no se
+  cumple**: T-C3 no se ejecuta y no se escribe código. El exceso de empates
+  de 2024/25, 2025/26 y del inicio de 2026/27 es real pero reciente; con tres
+  temporadas no hay base para un parámetro que lo siga, y el experimento 7
+  (diagonal inflada con todos los datos) ya empeoraba.

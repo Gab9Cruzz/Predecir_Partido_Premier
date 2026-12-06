@@ -16,8 +16,9 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-T-C2: ponderación temporal mixta (`peso_corto`, `xi_corto`). Rama de archivo
-si se rechaza: `rechazado/exp20-peso-mixto`.
+T-C4: descanso entre partidos de liga (`futbol/descanso.py`,
+`regularizacion_descanso`). Rama de archivo si se rechaza:
+`rechazado/exp22-descanso`. Después, T-C5 (se ejecuta: T-C2 se aceptó).
 
 ## Bloqueos
 
@@ -46,7 +47,7 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | T-C0 origen móvil + línea base | validado | fila 18 |
 | T-C1 dos escalas de tiempo | validado (rechazado por D-01) | fila 19; código en `rechazado/exp19-dos-escalas` |
 | T-C2 ponderación mixta | validado (aceptado por D-01) | fila 20; opción inactiva por defecto |
-| T-C3 empate reciente | pendiente | condicional |
+| T-C3 empate reciente | no ejecutada por condición | fila 21: sesgo positivo en 3 de 7, IC agrupado cruza el 0 |
 | T-C4 descanso | pendiente | |
 | T-C5 reajuste de xi y regularización | pendiente | condicional |
 | T-D1 congelar y registrar en paralelo | pendiente | D-05 |
@@ -503,3 +504,16 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
   entero por debajo de cero)". Para 2026/27: `peso_corto` 0.5, `xi_corto` 0.006.
 - Decisión (D-01): **aceptado**. Código y fila 20 en el mismo commit. T-C5 pasa
   a ejecutarse (su condición es que T-C1 o T-C2 se acepten).
+
+### 2026-12-06 — T-C3: condición comprobada, no se ejecuta
+
+- Cálculo de solo lectura sobre los detalles de la línea base
+  (`4822551fafb53e98.csv` con reajuste 7, `e1c0ec2e3852c3b0.csv` con 28) y
+  `resultados/contrafactual_2026.csv`: sesgo de empates por temporada
+  2019/20–2025/26 `+0.0090, −0.0161, −0.0006, −0.0002, −0.0079, +0.0274,
+  +0.0420` (reajuste 7) → `positivos 3/7; agrupado +0.0077 IC95 [-0.0086,
+  +0.0235] n=2660`; T-A3 hoja `n=88 real 0.3068 pred 0.2297 sesgo +0.0772`.
+- La condición pide ≥ 6 de 7 y el IC por encima de 0: **no se cumple**. Sin
+  código; fila 21 y sección en `docs/experimentos.md`.
+- Desviación: la ficha habla de 95 partidos de la hoja; con la base hasta el
+  03-dic hay 88 con resultado (los 7 del 05-dic no). No cambia el veredicto.
