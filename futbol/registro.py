@@ -22,6 +22,7 @@ Reglas que hacen que el registro sea auditable
 
 from __future__ import annotations
 
+import csv
 import sqlite3
 import subprocess
 from datetime import date, datetime
@@ -52,6 +53,7 @@ CREATE TABLE IF NOT EXISTS predicciones (
     p_ambos_marcan    REAL,
     p_local_menos_15  REAL,
     marcador_top      TEXT,
+    p_marcador_top    REAL,               -- probabilidad del marcador top (desde D-04)
     cuota_local       REAL,               -- cuotas 1x2 del mercado EN ESE MOMENTO
     cuota_empate      REAL,
     cuota_visitante   REAL,
@@ -66,9 +68,20 @@ CREATE INDEX IF NOT EXISTS idx_predicciones_partido ON predicciones(partido_id);
 """
 
 
+# Columnas agregadas despues de crear la tabla: (nombre, tipo). Las filas
+# anteriores quedan con NULL: no se inventa lo que no se guardo.
+COLUMNAS_NUEVAS = (("p_marcador_top", "REAL"),)
+
+
 def asegurar_tabla(conn: sqlite3.Connection) -> None:
-    """Crea la tabla `predicciones` si todavia no existe (idempotente)."""
+    """Crea la tabla `predicciones` si todavia no existe y le agrega las
+    columnas nuevas que le falten (idempotente)."""
     conn.executescript(DDL_PREDICCIONES)
+    existentes = {fila[1] for fila in conn.execute("PRAGMA table_info(predicciones)")}
+    for nombre, tipo in COLUMNAS_NUEVAS:
+        if nombre not in existentes:
+            conn.execute(f"ALTER TABLE predicciones ADD COLUMN {nombre} {tipo}")
+    conn.commit()
 
 
 # -------------------------------------------------------------------- version
@@ -136,16 +149,17 @@ def registrar(conn: sqlite3.Connection, partido: Partido, pred: Prediccion,
                fecha_prediccion, partido_id, version_modelo, origen, fuente_mostrada,
                lambda_local, lambda_visitante, p_local, p_empate, p_visitante,
                p_mas_15, p_mas_25, p_mas_35, p_ambos_marcan, p_local_menos_15, marcador_top,
+               p_marcador_top,
                cuota_local, cuota_empate, cuota_visitante, m_local, m_empate, m_visitante,
                cuota_mas_25, cuota_menos_25)
-           VALUES (?, ?, ?, 'automatico', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+           VALUES (?, ?, ?, 'automatico', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                    ?, ?, ?, ?, ?, ?, ?, ?)""",
         (ahora.isoformat(), partido_id, version, fuente_mostrada,
          pred.goles_esperados_local, pred.goles_esperados_visitante,
          pred.prob_local, pred.prob_empate, pred.prob_visitante,
          pred.prob_mas_de(1.5), pred.prob_mas_de(2.5), pred.prob_mas_de(3.5),
          pred.prob_ambos_marcan, pred.prob_handicap_asiatico(-1.5),
-         pred.marcadores_probables[0][0],
+         pred.marcadores_probables[0][0], pred.marcadores_probables[0][1],
          partido.cuota_local, partido.cuota_empate, partido.cuota_visitante, *m,
          partido.cuota_mas_25, partido.cuota_menos_25))
     return "registrada" if cursor.rowcount else "ya_existia"
@@ -204,3 +218,128 @@ def detalle_por_version(conn: sqlite3.Connection,
         }
         salida.setdefault(ver, []).append(fila)
     return salida
+
+
+
+# ------------------------------------------------------------------- la hoja
+
+# Las 29 columnas de la hoja manual (datos/seguimiento_predicciones.csv), con
+# sus nombres exactos, y las que agrega la exportacion al final.
+COLUMNAS_HOJA = (
+    "Fecha registro", "Local", "Visitante", "xG Local", "xG Visitante",
+    "Marcador top (predicho)", "Prob. marcador top %", "Prob. Local %", "Cuota justa Local",
+    "Prob. Empate %", "Cuota justa Empate", "Prob. Visitante %", "Cuota justa Visitante",
+    "Predicción 1X2", "Prob. +1.5 goles %", "Prob. +2.5 goles %", "Prob. +3.5 goles %",
+    "Prob. Ambos Marcan %", "Prob. Local -1.5 %", "Prob. Doble Op. 1X %",
+    "Prob. Doble Op. X2 %", "Goles reales Local", "Goles reales Visitante", "Marcador real",
+    "Resultado real 1X2", "Acierto 1X2", "Acierto marcador exacto", "Acierto +2.5 goles",
+    "Acierto Ambos Marcan",
+)
+COLUMNAS_EXTRA = (
+    "Fecha partido", "Cuota Local", "Cuota Empate", "Cuota Visitante",
+    "Prob. mercado Local %", "Prob. mercado Empate %", "Prob. mercado Visitante %",
+    "Cuotas de la base", "Versión",
+)
+RESULTADOS_1X2 = ("Local", "Empate", "Visitante")
+
+
+def _pct(p: float | None) -> str:
+    return "" if p is None else f"{p * 100:.1f}"
+
+
+def _si_no(valor: bool) -> str:
+    return "Sí" if valor else "No"
+
+
+def filas_hoja(conn: sqlite3.Connection, desde: date | None = None,
+               version: str | None = None) -> list[dict[str, str]]:
+    """Las predicciones registradas en el formato de la hoja manual, una fila
+    por prediccion, con o sin resultado (sin resultado, esas columnas quedan
+    vacias). `desde` filtra por fecha del partido (>=) y `version` por la
+    version exacta del modelo.
+
+    Si la prediccion no guardo las cuotas del momento, se usan las 1x2
+    pre-partido de la base y la columna 'Cuotas de la base' dice 'Sí'."""
+    condiciones, parametros = [], []
+    if desde is not None:
+        condiciones.append("p.fecha >= ?")
+        parametros.append(desde.isoformat())
+    if version is not None:
+        condiciones.append("r.version_modelo = ?")
+        parametros.append(version)
+    donde = ("WHERE " + " AND ".join(condiciones)) if condiciones else ""
+    consulta = conn.execute(
+        f"""SELECT r.fecha_prediccion, p.fecha, el.nombre, ev.nombre, r.version_modelo,
+                   r.lambda_local, r.lambda_visitante, r.marcador_top, r.p_marcador_top,
+                   r.p_local, r.p_empate, r.p_visitante, r.p_mas_15, r.p_mas_25, r.p_mas_35,
+                   r.p_ambos_marcan, r.p_local_menos_15, p.goles_local, p.goles_visitante,
+                   r.cuota_local, r.cuota_empate, r.cuota_visitante,
+                   r.m_local, r.m_empate, r.m_visitante,
+                   c.cuota_local, c.cuota_empate, c.cuota_visitante
+            FROM predicciones r
+            JOIN partidos p ON p.id = r.partido_id
+            JOIN equipos el ON el.id = p.equipo_local_id
+            JOIN equipos ev ON ev.id = p.equipo_visitante_id
+            LEFT JOIN cuotas_cierre c ON c.partido_id = p.id AND c.mercado = '1x2'
+            {donde}
+            ORDER BY p.fecha, p.id, r.version_modelo""", parametros)
+
+    salida = []
+    for (fecha_pred, fecha, local, visitante, ver, xl, xv, top, p_top, pl, pe, pv,
+         o15, o25, o35, btts, ah, gl, gv, cl, ce, cv, ml, me, mv, bl, be, bv) in consulta:
+        de_base = ml is None and None not in (bl, be, bv)
+        if de_base:
+            cl, ce, cv = bl, be, bv
+            ml, me, mv = (float(x) for x in probabilidades_implicitas((bl, be, bv),
+                                                                      metodo="potencia"))
+        probabilidades = (pl, pe, pv)
+        prediccion = RESULTADOS_1X2[max(range(3), key=lambda i: probabilidades[i])]
+        fila = {
+            "Fecha registro": fecha_pred[:10], "Local": local, "Visitante": visitante,
+            "xG Local": f"{xl:.2f}", "xG Visitante": f"{xv:.2f}",
+            "Marcador top (predicho)": top or "", "Prob. marcador top %": _pct(p_top),
+            "Prob. Local %": _pct(pl), "Cuota justa Local": f"{1 / pl:.2f}",
+            "Prob. Empate %": _pct(pe), "Cuota justa Empate": f"{1 / pe:.2f}",
+            "Prob. Visitante %": _pct(pv), "Cuota justa Visitante": f"{1 / pv:.2f}",
+            "Predicción 1X2": prediccion,
+            "Prob. +1.5 goles %": _pct(o15), "Prob. +2.5 goles %": _pct(o25),
+            "Prob. +3.5 goles %": _pct(o35), "Prob. Ambos Marcan %": _pct(btts),
+            "Prob. Local -1.5 %": _pct(ah),
+            "Prob. Doble Op. 1X %": _pct(pl + pe), "Prob. Doble Op. X2 %": _pct(pe + pv),
+            "Goles reales Local": "", "Goles reales Visitante": "", "Marcador real": "",
+            "Resultado real 1X2": "", "Acierto 1X2": "", "Acierto marcador exacto": "",
+            "Acierto +2.5 goles": "", "Acierto Ambos Marcan": "",
+            "Fecha partido": fecha,
+            "Cuota Local": "" if cl is None else f"{cl:.2f}",
+            "Cuota Empate": "" if ce is None else f"{ce:.2f}",
+            "Cuota Visitante": "" if cv is None else f"{cv:.2f}",
+            "Prob. mercado Local %": _pct(ml), "Prob. mercado Empate %": _pct(me),
+            "Prob. mercado Visitante %": _pct(mv),
+            "Cuotas de la base": _si_no(de_base), "Versión": ver,
+        }
+        if gl is not None and gv is not None:
+            real = RESULTADOS_1X2[0 if gl > gv else 1 if gl == gv else 2]
+            fila.update({
+                "Goles reales Local": str(gl), "Goles reales Visitante": str(gv),
+                "Marcador real": f"{gl}-{gv}", "Resultado real 1X2": real,
+                "Acierto 1X2": _si_no(prediccion == real),
+                "Acierto marcador exacto": _si_no(top == f"{gl}-{gv}"),
+                # Se "predice" el si cuando la probabilidad llega al 50%.
+                "Acierto +2.5 goles": "" if o25 is None else _si_no((o25 >= 0.5) == (gl + gv > 2.5)),
+                "Acierto Ambos Marcan": "" if btts is None else _si_no(
+                    (btts >= 0.5) == (gl > 0 and gv > 0)),
+            })
+        salida.append(fila)
+    return salida
+
+
+def guardar_hoja(filas: list[dict[str, str]], ruta: str | Path) -> None:
+    """Escribe las filas de `filas_hoja` en un CSV con las columnas de la hoja
+    manual seguidas de las de la exportacion."""
+    ruta = Path(ruta)
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    with ruta.open("w", newline="", encoding="utf-8") as archivo:
+        escritor = csv.DictWriter(archivo, fieldnames=COLUMNAS_HOJA + COLUMNAS_EXTRA)
+        escritor.writeheader()
+        escritor.writerows(filas)
+

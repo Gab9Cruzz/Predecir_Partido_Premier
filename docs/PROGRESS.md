@@ -7,8 +7,8 @@ Experimentos: [experimentos.md](experimentos.md).
 
 - **2026-12-05**: plan v2 redactado y **aprobado por el usuario**. El usuario
   entregó la hoja revisada; su análisis está en `PLAN_v2.md` §1.3 bis.
-- Decisiones abiertas, que se preguntan al llegar a su tarea (no antes): D-04
-  (T-B1), D-02 (T-B2). D-03 aprobada y Coventry–Hull resuelto (0-1, la base)
+- Decisiones abiertas, que se preguntan al llegar a su tarea (no antes): D-02
+  (T-B2). D-04 aprobada el 2026-12-06. D-03 aprobada y Coventry–Hull resuelto (0-1, la base)
   el 2026-12-05.
 - Rama `mejoras-fable`. T-00 hecha: documentos de planificación commiteados.
 - Suite inicial: `python -m pytest -q` → **130 passed in 32.78s** (ejecutado el
@@ -16,8 +16,8 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-**Fin de la Fase A: entregado el resumen de §9 y esperando la conformidad del
-usuario.** No empezar la Fase B (T-B1, con la pregunta D-04) sin ella.
+T-B2: aviso en `--all` de partidos sin registrar. Al llegar, preguntar al
+usuario por D-02 (opciones y recomendación) antes de implementar.
 
 ## Bloqueos
 
@@ -40,7 +40,7 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | T-A2 importación a la base real | validado | `evaluar` repetido con la base hasta 2026-12-03 |
 | T-A3 contrafactual 2026/27 | validado | bloque nuevo: 20 de 27 con resultado en la base (los 7 del 05-dic, en sensibilidad) |
 | T-A4 veredicto H1 | validado | fila 17 de `experimentos.md` |
-| T-B1 `evaluar --csv --desde` | pendiente | D-04 |
+| T-B1 `evaluar --csv --desde` | validado | D-04 aprobada y migrada |
 | T-B2 aviso en `--all` | pendiente | D-02 |
 | T-B3 `evaluar` por bloque y configuración | pendiente | |
 | T-C0 origen móvil + línea base | pendiente | |
@@ -322,3 +322,43 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
   puntos).
 - Propuesta anotada como pendiente, sin implementar: aviso de base
   desactualizada en `--all`.
+
+### 2026-12-06 — Fase A aprobada; T-B1: `evaluar --csv --desde`
+
+- El usuario respondió "Continúa" al resumen de la Fase A: conformidad.
+- D-04: pregunta con opciones y recomendación; respuesta **"Migrar
+  (Recommended)"** (autorización del `ALTER TABLE`).
+- Copia de seguridad nueva antes de migrar:
+  `BD_SQLITE/futbol_predicciones.backup-2026-12-06.db` → `('ok',) (98,) (24588,)`,
+  25 columnas en `predicciones`, igual que la base real.
+- `futbol/registro.py`: columna `p_marcador_top` en `DDL_PREDICCIONES`;
+  `asegurar_tabla` la agrega si falta (idempotente, `COLUMNAS_NUEVAS`);
+  `registrar` la rellena; `filas_hoja(conn, desde, version)` y
+  `guardar_hoja(filas, ruta)` con `COLUMNAS_HOJA` (29, nombres exactos) +
+  `COLUMNAS_EXTRA` (9). Acierto +2.5 y ambos marcan: se predice "sí" con
+  probabilidad ≥ 50% (coincide con la hoja en las filas revisadas).
+- `predecir.py`: `evaluar --desde AAAA-MM-DD --csv RUTA` (opcionales; `--desde`
+  filtra también la evaluación impresa). Sin ellos, igual que antes.
+- Pruebas nuevas: en `tests/test_registro.py` las 5 de la ficha
+  (`test_la_hoja_exportada_tiene_las_columnas_de_la_manual`,
+  `test_desde_filtra_por_fecha_del_partido`,
+  `test_partido_sin_resultado_sale_con_resultado_vacio`,
+  `test_el_formato_es_el_de_la_hoja`, `test_ida_y_vuelta_con_el_importador`)
+  más `test_la_migracion_agrega_p_marcador_top_y_es_idempotente` y
+  `test_registrar_guarda_la_probabilidad_del_marcador_top`; en
+  `tests/test_cli.py`: `test_evaluar_acepta_csv_y_desde_opcionales`,
+  `test_evaluar_csv_escribe_la_hoja`.
+- Validación:
+  - `python -m pytest -q tests/test_registro.py` → `15 passed`;
+    `tests/test_cli.py` → `18 passed`.
+  - compileall → código 0; `python -m pytest -q` → `158 passed in 21.25s`.
+  - Ejecución real (aplica la migración autorizada):
+    antes `('ok',) 25 False (98, 1, 98) (24588,)` (integridad, columnas,
+    ¿existe p_marcador_top?, predicciones count/min id/max id, partidos);
+    `python predecir.py evaluar --csv resultados/hoja.csv --desde 2026-11-21`
+    → `Hoja escrita en resultados/hoja.csv: 30 predicciones.` /
+    `98 predicciones registradas; 20 con resultado, en 2 version(es) del modelo.`;
+    después `('ok',) 26 True (98, 1, 98) (24588,)`.
+  - `leer_hoja('resultados/hoja.csv')` → 30 filas,
+    `{'separador': False, 'duplicados': 0, 'conflictos': [], 'formato': [], '1x2_incoherente': []}`;
+    38 columnas en todas las filas; 20 con resultado.

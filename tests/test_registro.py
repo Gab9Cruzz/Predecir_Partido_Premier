@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import csv
+import re
 import sqlite3
 from datetime import date, datetime
+from pathlib import Path
 
 import pytest
 from conftest import crear_partido
@@ -157,3 +160,127 @@ def test_la_hoja_manual_se_importa_una_sola_vez(conn):
     assert segunda["importadas"] == 0 and segunda["ya_estaban"] == 2
     detalle = registro.detalle_por_version(conn)[imp.VERSION_V1]
     assert len(detalle) == 2 and all(f["cuotas_de_base"] is False for f in detalle)
+
+
+# ------------------------------------------------------------ hoja exportada
+
+HOJA_EJEMPLO = Path(__file__).parent / "datos" / "hoja_ejemplo.csv"
+
+
+def _registrar_jornada(conn, modelo):
+    """Dos partidos registrados el 20-nov: el del 25 con cuotas y resultado
+    2-0; el del 28 sin cuotas y sin jugar."""
+    jugado = _partido_en_base(conn, date(2026, 11, 25), "Sup0", "Sup1", **CUOTAS)
+    pendiente = _partido_en_base(conn, date(2026, 11, 28), "Sup2", "Sup3")
+    for partido in (jugado, pendiente):
+        pred = modelo.predecir(partido.local, partido.visitante, liga="E0", estricto=True)
+        assert registro.registrar(conn, partido, pred, "v1", "mercado", ahora=HOY) == "registrada"
+    ingesta.guardar_partido(conn.cursor(), "2026-11-25", "Sup0", "Sup1", "2026/2027", "E0",
+                            {"FTHG": 2, "FTAG": 0})
+    conn.commit()
+
+
+def test_la_migracion_agrega_p_marcador_top_y_es_idempotente():
+    conexion = sqlite3.connect(":memory:")
+    conexion.executescript(DDL_SCHEMA)
+    vieja = registro.DDL_PREDICCIONES.replace(
+        "    p_marcador_top    REAL,               -- probabilidad del marcador top (desde D-04)\n", "")
+    assert vieja != registro.DDL_PREDICCIONES
+    conexion.executescript(vieja)
+    ingesta.guardar_partido(conexion.cursor(), "2026-11-28", "Sup0", "Sup1", "2026/2027", "E0",
+                            {"FTHG": None, "FTAG": None})
+    conexion.execute("""INSERT INTO predicciones (fecha_prediccion, partido_id, version_modelo,
+                        lambda_local, lambda_visitante, p_local, p_empate, p_visitante)
+                        VALUES ('2026-11-20', 1, 'vieja', 1.5, 1.0, 0.5, 0.3, 0.2)""")
+    registro.asegurar_tabla(conexion)
+    registro.asegurar_tabla(conexion)      # la segunda vez no hace nada
+    columnas = [f[1] for f in conexion.execute("PRAGMA table_info(predicciones)")]
+    assert columnas.count("p_marcador_top") == 1
+    # La fila anterior queda vacia: no se inventa.
+    assert conexion.execute("SELECT p_marcador_top, p_local FROM predicciones").fetchone() == (None, 0.5)
+    conexion.close()
+
+
+def test_registrar_guarda_la_probabilidad_del_marcador_top(conn, modelo):
+    partido = _partido_en_base(conn, date(2026, 11, 28))
+    pred = modelo.predecir("Sup0", "Sup1", liga="E0", estricto=True)
+    registro.registrar(conn, partido, pred, "v1", "modelo", ahora=HOY)
+    top, p_top = conn.execute("SELECT marcador_top, p_marcador_top FROM predicciones").fetchone()
+    assert (top, p_top) == (pred.marcadores_probables[0][0], pytest.approx(pred.marcadores_probables[0][1]))
+
+
+def test_la_hoja_exportada_tiene_las_columnas_de_la_manual(conn, modelo, tmp_path):
+    with HOJA_EJEMPLO.open(encoding="utf-8-sig", newline="") as f:
+        cabecera_manual = next(csv.reader(f))
+    assert list(registro.COLUMNAS_HOJA) == cabecera_manual
+
+    _registrar_jornada(conn, modelo)
+    ruta = tmp_path / "salida" / "hoja.csv"
+    registro.guardar_hoja(registro.filas_hoja(conn), ruta)
+    with ruta.open(encoding="utf-8", newline="") as f:
+        lector = csv.reader(f)
+        cabecera = next(lector)
+        filas = list(lector)
+    assert cabecera == cabecera_manual + list(registro.COLUMNAS_EXTRA)
+    assert len(cabecera) == 38 and cabecera[-9:] == list(registro.COLUMNAS_EXTRA)
+    assert len(filas) == 2 and all(len(f) == 38 for f in filas)
+
+
+def test_desde_filtra_por_fecha_del_partido(conn, modelo):
+    _registrar_jornada(conn, modelo)
+    assert [f["Fecha partido"] for f in registro.filas_hoja(conn)] == ["2026-11-25", "2026-11-28"]
+    assert [f["Fecha partido"] for f in registro.filas_hoja(conn, date(2026, 11, 26))] == ["2026-11-28"]
+    assert [f["Fecha partido"] for f in registro.filas_hoja(conn, date(2026, 11, 25))] == [
+        "2026-11-25", "2026-11-28"]
+    assert registro.filas_hoja(conn, version="otra") == []
+
+
+def test_partido_sin_resultado_sale_con_resultado_vacio(conn, modelo):
+    _registrar_jornada(conn, modelo)
+    pendiente = registro.filas_hoja(conn)[1]
+    assert pendiente["Local"] == "Sup2"
+    for columna in ("Goles reales Local", "Goles reales Visitante", "Marcador real",
+                    "Resultado real 1X2", "Acierto 1X2", "Acierto marcador exacto",
+                    "Acierto +2.5 goles", "Acierto Ambos Marcan"):
+        assert pendiente[columna] == ""
+    # Sin cuotas guardadas ni en la base: mercado vacio.
+    assert pendiente["Cuota Local"] == "" and pendiente["Prob. mercado Local %"] == ""
+    assert pendiente["Cuotas de la base"] == "No"
+
+
+def test_el_formato_es_el_de_la_hoja(conn, modelo):
+    _registrar_jornada(conn, modelo)
+    fila = registro.filas_hoja(conn)[0]
+    porcentaje = re.compile(r"^\d{1,3}\.\d$")
+    for columna in ("Prob. marcador top %", "Prob. Local %", "Prob. Empate %", "Prob. Visitante %",
+                    "Prob. +1.5 goles %", "Prob. +2.5 goles %", "Prob. +3.5 goles %",
+                    "Prob. Ambos Marcan %", "Prob. Local -1.5 %", "Prob. Doble Op. 1X %",
+                    "Prob. Doble Op. X2 %", "Prob. mercado Local %"):
+        assert porcentaje.match(fila[columna]), (columna, fila[columna])
+    assert re.match(r"^\d+-\d+$", fila["Marcador top (predicho)"])
+    assert fila["Marcador real"] == "2-0" and fila["Resultado real 1X2"] == "Local"
+    assert fila["Predicción 1X2"] in ("Local", "Empate", "Visitante")
+    p = {k: float(fila[f"Prob. {k} %"]) for k in ("Local", "Empate", "Visitante")}
+    assert fila["Predicción 1X2"] == max(p, key=p.get)
+    assert fila["Acierto 1X2"] == ("Sí" if fila["Predicción 1X2"] == "Local" else "No")
+    assert all(fila[c] in ("Sí", "No") for c in (
+        "Acierto marcador exacto", "Acierto +2.5 goles", "Acierto Ambos Marcan"))
+    assert fila["Acierto Ambos Marcan"] == ("Sí" if float(fila["Prob. Ambos Marcan %"]) < 50 else "No")
+    assert float(fila["Cuota justa Local"]) == pytest.approx(100 / p["Local"], abs=0.02)
+    assert float(fila["Prob. Doble Op. 1X %"]) == pytest.approx(p["Local"] + p["Empate"], abs=0.11)
+    assert (fila["Cuota Local"], fila["Cuota Empate"], fila["Cuota Visitante"]) == ("2.00", "3.50", "4.00")
+    assert fila["Cuotas de la base"] == "No" and fila["Versión"] == "v1"
+    assert fila["Fecha registro"] == "2026-11-20" and fila["Fecha partido"] == "2026-11-25"
+
+
+def test_ida_y_vuelta_con_el_importador(conn, modelo, tmp_path):
+    import importar_seguimiento as imp
+    _registrar_jornada(conn, modelo)
+    ruta = tmp_path / "hoja.csv"
+    registro.guardar_hoja(registro.filas_hoja(conn), ruta)
+    filas, avisos = imp.leer_hoja(ruta)
+    assert avisos == {"separador": False, "duplicados": 0, "conflictos": [], "formato": [],
+                      "1x2_incoherente": []}
+    assert [(f["local"], f["goles_local"]) for f in filas] == [("Sup0", 2), ("Sup2", None)]
+    registrada = conn.execute("SELECT p_local FROM predicciones ORDER BY id").fetchone()[0]
+    assert filas[0]["p_local"] == pytest.approx(registrada, abs=0.0005)

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import csv
+import sqlite3
+from datetime import date
+
 import pytest
 
 import predecir
@@ -79,3 +83,49 @@ def test_all_sin_fecha_cargada_lo_avisa(monkeypatch, capsys):
     args = predecir.construir_parser().parse_args(predecir.traducir_atajos(["--all"]))
     args.func(args)
     assert "No hay siguiente fecha cargada" in capsys.readouterr().out
+
+
+def test_evaluar_acepta_csv_y_desde_opcionales(parser):
+    args = parser.parse_args(["evaluar"])
+    assert args.func is predecir.cmd_evaluar
+    assert args.csv is None and args.desde is None and args.version is None
+    args = parser.parse_args(["evaluar", "--csv", "hoja.csv", "--desde", "2026-11-21",
+                              "--version", "v1"])
+    assert (args.csv, args.desde, args.version) == ("hoja.csv", date(2026, 11, 21), "v1")
+    with pytest.raises(SystemExit):
+        parser.parse_args(["evaluar", "--desde", "21/11/2026"])
+
+
+def test_evaluar_csv_escribe_la_hoja(monkeypatch, tmp_path, capsys):
+    import ingesta
+    from init_db import DDL_SCHEMA
+
+    from futbol import registro
+    base = tmp_path / "base.db"
+    conn = sqlite3.connect(base)
+    conn.executescript(DDL_SCHEMA)
+    registro.asegurar_tabla(conn)
+    for dia, local in ((20, "A"), (25, "C")):
+        ingesta.guardar_partido(conn.cursor(), f"2026-11-{dia}", local, local + "2", "2026/2027",
+                                "E0", {"FTHG": 1, "FTAG": 1})
+    conn.executemany(
+        """INSERT INTO predicciones (fecha_prediccion, partido_id, version_modelo,
+               lambda_local, lambda_visitante, p_local, p_empate, p_visitante, marcador_top,
+               p_mas_25, p_ambos_marcan)
+           VALUES (?, ?, 'v1', 1.4, 1.1, 0.45, 0.27, 0.28, '1-1', 0.52, 0.55)""",
+        [("2026-11-19T10:00:00", 1), ("2026-11-24T10:00:00", 2)])
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(predecir.bd_local, "DB_PATH", base)
+
+    ruta = tmp_path / "hoja.csv"
+    args = predecir.construir_parser().parse_args(
+        ["evaluar", "--csv", str(ruta), "--desde", "2026-11-21"])
+    args.func(args)
+    salida = capsys.readouterr().out
+    assert f"Hoja escrita en {ruta}: 1 predicciones." in salida
+    # La evaluacion tambien respeta --desde: un solo partido.
+    assert "1 con resultado" in salida
+    with ruta.open(encoding="utf-8", newline="") as f:
+        filas = list(csv.DictReader(f))
+    assert [(r["Local"], r["Marcador real"], r["Versión"]) for r in filas] == [("C", "1-1", "v1")]

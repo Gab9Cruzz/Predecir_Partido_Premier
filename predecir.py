@@ -10,6 +10,7 @@ Uso rapido:
     python predecir.py backtest
     python predecir.py proximos --registrar     # guarda las predicciones
     python predecir.py evaluar                  # las cruza con los resultados
+    python predecir.py evaluar --csv hoja.csv --desde 2026-11-21   # y exporta la hoja
 
 Todos los datos -- historico y proximos partidos -- salen de la base local
 en BD_SQLITE/futbol_predicciones.db. Nada en este archivo descarga CSV en
@@ -25,6 +26,7 @@ import dataclasses
 import json
 import sqlite3
 import sys
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -487,10 +489,18 @@ def _parsear_opciones(pares: list[str] | None) -> dict:
 
 def cmd_evaluar(args) -> None:
     """Cruza las predicciones registradas con los resultados reales."""
+    desde = getattr(args, "desde", None)
     conn = sqlite3.connect(bd_local.DB_PATH)
     registro.asegurar_tabla(conn)
     por_version = registro.detalle_por_version(conn, args.version)
+    if desde is not None:
+        por_version = {v: filtradas for v, d in por_version.items()
+                       if (filtradas := [f for f in d if f["fecha"] >= desde])}
     total = conn.execute("SELECT COUNT(*) FROM predicciones").fetchone()[0]
+    if getattr(args, "csv", None):
+        filas = registro.filas_hoja(conn, desde, args.version)
+        registro.guardar_hoja(filas, args.csv)
+        print(f"\nHoja escrita en {args.csv}: {len(filas)} predicciones.")
     conn.close()
 
     if not por_version:
@@ -650,6 +660,11 @@ def construir_parser() -> argparse.ArgumentParser:
                                         "los resultados reales")
     sp.add_argument("--version", help="solo esta version del modelo (texto completo, "
                                       "tal como la muestra el comando)")
+    sp.add_argument("--desde", type=date.fromisoformat, metavar="AAAA-MM-DD",
+                    help="solo partidos de esta fecha en adelante")
+    sp.add_argument("--csv", metavar="RUTA",
+                    help="ademas, escribe las predicciones (con o sin resultado) en un CSV "
+                         "con las columnas de la hoja de seguimiento")
     sp.set_defaults(func=cmd_evaluar)
 
     sp = con_hiperparametros(sub.add_parser("backtest", help="valida el modelo contra el historico"))

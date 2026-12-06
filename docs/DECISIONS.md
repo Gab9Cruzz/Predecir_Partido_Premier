@@ -118,8 +118,9 @@ Resultado: v1 (68) y las 30 automáticas intactas.
 
 ## D-04 — Probabilidad del marcador top en la tabla `predicciones`
 
-- Estado: **propuesta** (2026-12-05). Requiere autorización: migración del
-  esquema de la base real.
+- Estado: **aprobada** (2026-12-06): el usuario eligió "Migrar (Recommended)",
+  que vale como autorización explícita del `ALTER TABLE`. Aplicada el
+  2026-12-06 con copia de seguridad `BD_SQLITE/futbol_predicciones.backup-2026-12-06.db`.
 - Contexto: la hoja tiene "Prob. marcador top %", pero la tabla solo guarda el
   marcador (`marcador_top`), no su probabilidad. T-B1 la necesita para
   exportar la hoja completa.
