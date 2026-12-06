@@ -52,6 +52,7 @@ probabilidades 1X2 juntas.
 | 14 | Calibración 1X2 por temperatura, walk-forward (sobre la config. final) | 7.220 | — | +0.00002 [−0.00011, +0.00015] | — | 0.0081 → 0.0083 | **rechazado** | El modelo final ya está calibrado; con el base daba −0.00027 [−0.00058, +0.00004] |
 | 15 | Calibración de +2.5 goles y de ambos marcan (Platt / isotónica) | 7.220 | — | Brier +2.5: −0.00001 [−0.00056, +0.00052] (Platt) | — | ECE +2.5: 0.0171 → 0.0093 | **rechazado** | Baja el ECE pero no el Brier; la isotónica empeora ambos marcan (+0.00063) |
 | 16 | Mezclar modelo y mercado (regresión logística, walk-forward) | 6.840 | 0.1934 (mezcla) / 0.1932 (mercado) | mezcla − mercado: +0.00019 [−0.00009, +0.00047] | — | — | **rechazado** | Peso del modelo ≈ 0.14 (0.06 contra el cierre); la mezcla no le gana al mercado |
+| 17 | Seguimiento en vivo 2026/27: ¿por qué subió el RPS? (veredicto sobre H1, sin cambiar el modelo) | 27 (bloque nuevo) | 0.2407 registrado / 0.2437 mercado | final − base: +0.0060 [+0.0000, +0.0124] (27); +0.0064 [−0.0002, +0.0140] (20, solo base) | — | — | **diagnóstico** | Sobre todo muestra: el mercado subió lo mismo que el modelo (+0.043 contra +0.041). Efecto del modelo pequeño y al límite (~+0.006); transcripción: 0 |
 
 ## Línea base en detalle (fila 1)
 
@@ -498,3 +499,73 @@ temporada.
   nada que sumar al mercado (peso del modelo ≈ 0.07 en la mezcla).
 * Medir en hold-out importó: la mejora de desarrollo (−0.0003) no se sostuvo, y
   la distancia con el mercado era más del doble que la medida en desarrollo.
+
+## Seguimiento en vivo 2026/27: veredicto sobre H1 (fila 17)
+
+**Pregunta.** El RPS en vivo pasó de ~0.20 (68 partidos de la hoja, método
+anterior) a ~0.24 (27 partidos, método nuevo). ¿Por qué: modelo, muestra o
+transcripción? Las reglas de lectura se fijaron antes de mirar
+(`docs/PLAN_v2.md`, T-A4). D-01 prohíbe decidir cambios de modelo con estos
+partidos: esto es un diagnóstico.
+
+**Datos.** Base actualizada el 2026-12-06 (Premier hasta el 2026-12-03). De los
+27 partidos jugados del bloque nuevo, 20 tienen resultado en la base; los 7 del
+05-dic solo en la hoja. Se da la cifra con los 20 de la base (S7: manda la base)
+y, como sensibilidad, con los 27 tomando de la hoja esos 7 resultados. El
+contrafactual (`scripts/contrafactual_2026.py`) rehace cada predicción con la
+configuración base (`CONFIG_BASE`) y la final (`DixonColes()`), con los datos
+anteriores al día siguiente de la predicción.
+
+| | v1 (68, hoja-manual-v1) | bloque nuevo, 20 (base) | bloque nuevo, 27 (sensibilidad) | temporada 2026/27 (130) |
+|---|---|---|---|---|
+| RPS registrado | 0.1996 | 0.2464 ¹ | 0.2407 | — |
+| RPS mercado pre-partido, mismos partidos | 0.2010 | 0.2476 | 0.2437 | 0.2078 |
+| RPS contrafactual base / final | 0.1991 ² / — | 0.2398 / 0.2462 | 0.2346 / 0.2406 | 0.2055 / 0.2077 |
+| final − base (IC 95%) | — | +0.0064 [−0.0002, +0.0140] | +0.0060 [+0.0000, +0.0124] | +0.0022 [−0.0005, +0.0050] |
+| final − mercado (IC 95%) | — | −0.0014 [−0.0218, +0.0175] | −0.0031 [−0.0194, +0.0113] | −0.0001 [−0.0074, +0.0068] |
+| dif. media absoluta 1X2 base/final | — | 1.24 puntos | 1.22 puntos | 1.43 puntos |
+| L/E/V real | 39.7 / 30.9 / 29.4% | 40.0 / 30.0 / 30.0% | empates 33.3% | 43.1 / 28.5 / 28.5% |
+| L/E/V predicho (final) | 45.3 / 24.0 / 30.7% ³ | 44.2 / 23.7 / 32.1% | — | 44.3 / 23.2 / 32.5% |
+
+¹ Media de las dos versiones automáticas: 0.2383 (10, 21–23 nov) y 0.2544 (10,
+27–29 nov), de `predecir.py evaluar`. ² Contrafactual base regenerado sobre los
+68 partidos de v1 (el registrado es 0.1996; diferencia −0.0005
+[−0.0012, +0.0002]). ³ Lo registrado en la hoja, generado por el código
+anterior.
+
+**Aplicación literal de las reglas.**
+
+- **Transcripción: no.** La auditoría de T-A2 encuentra 0 diferencias de más de
+  1 punto entre el bloque nuevo de la hoja y el registro automático (máximo
+  0,05 puntos). El único error de la hoja es un resultado (Coventry–Hull 1-0
+  en vez de 0-1), que mueve el RPS de v1 de 0.1996 a 0.1941 en la hoja, pero
+  no en la base.
+- **Muestra: sí, y es lo principal.** Del bloque v1 al nuevo, el RPS
+  registrado sube +0.041 (0.1996 → 0.2407) y el del mercado, en los mismos
+  partidos, +0.043 (0.2010 → 0.2437). El modelo queda igual de cerca del
+  mercado en los dos bloques (−0.0014 y −0.0030). La parte de la regla que
+  pide que final − base cruce el cero se cumple con los 20 de la base y no
+  con los 27 (por 0.00002).
+- **Modelo: al límite.** La diferencia media absoluta es 1.2 puntos, por
+  debajo de los 3. El IC de final − base en los 27 queda por encima de cero
+  por 0.00002; con los 20 de la base cruza el cero. Magnitud: unos +0.006, la
+  séptima parte de la subida. En toda la temporada (130 partidos) el signo es
+  el mismo y no se separa del ruido (+0.0022 [−0.0005, +0.0050]).
+
+**Conclusión.** La subida del RPS en vivo es sobre todo de la muestra: las
+jornadas de noviembre y diciembre fueron difíciles también para el mercado. El
+cambio de modelo puede explicar una parte pequeña (~+0.006 de +0.041), en el
+límite del ruido. Esto no prueba que el modelo final sea peor que el base: en
+el backtest de desarrollo y en el hold-out se compararon con miles de
+partidos, y aquí son 27. La pregunta se reevalúa con datos limpios según D-01
+(configuraciones congeladas, ≥ 100 partidos comunes).
+
+**Hallazgo de proceso.** Las 10 predicciones registradas el 05-dic se
+reproducen exactamente (0,00 puntos) solo si se ajusta con la base tal como
+estaba ese día: Premier hasta el 23-nov y Championship hasta el 29-nov.
+Faltaban dos jornadas de Premier (27–29 nov y 1–3 dic) porque no se había
+corrido `actualizar_resultados.py`. Con los datos completos, cuatro
+probabilidades cambian entre 1.0 y 1.7 puntos. Queda como propuesta pendiente
+(fuera del alcance de T-B2 tal como está escrita): que `--all` avise si la base
+no tiene resultados de partidos ya jugados.
+

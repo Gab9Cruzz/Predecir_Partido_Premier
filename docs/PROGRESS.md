@@ -16,13 +16,8 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-**Bloqueado por datos.** El usuario tiene que correr
-`python BD_SQLITE/actualizar_resultados.py` (la sesión no tiene permiso; se
-denegó dos veces). Después: repetir `python predecir.py evaluar` (cierre de
-T-A2) y `python scripts/contrafactual_2026.py --procesos 4` (cierre de T-A3)
-con los 27 partidos jugados del bloque nuevo, y escribir T-A4 con esas cifras.
-T-A4 no se escribe con 10 partidos: la regla "Modelo" se cumpliría en 10 y
-podría no cumplirse en 27.
+**Fin de la Fase A: entregado el resumen de §9 y esperando la conformidad del
+usuario.** No empezar la Fase B (T-B1, con la pregunta D-04) sin ella.
 
 ## Bloqueos
 
@@ -33,7 +28,7 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | `docs/Manual_de_ingenieria.pdf` | copiado desde `Downloads/Manual de ingeniería para Claude Opus.pdf` (sin rastrear en git; no se pudo leer: no hay lector de PDF instalado) |
 | `datos/seguimiento_predicciones.csv` con la hoja nueva | se copia y se commitea en T-A1 (ruta de origen en `PLAN_v2.md` §1.3 bis) |
 | `BD_SQLITE/futbol_predicciones.backup-2026-12-05.db` | hecho (API `backup` de sqlite3), íntegro |
-| `python BD_SQLITE/actualizar_resultados.py` | **no ejecutado**: el clasificador de permisos de la sesión denegó la ejecución. Bloquea T-A2 (resultados E0 hasta 2026-11-23, E1 hasta 2026-11-29) |
+| `python BD_SQLITE/actualizar_resultados.py` | corrido por el usuario el 2026-12-06 (E0 hasta 2026-12-03; los 7 partidos del 05-dic aún no están en football-data) |
 | `CLAUDE.md` en la raíz | creado (está en `.gitignore`: es local) |
 
 ## Tareas
@@ -42,9 +37,9 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 |---|---|---|
 | T-00 precondiciones y commit del plan | validado | `actualizar_resultados.py` sin correr (la ficha lo excluye; bloquea T-A2) |
 | T-A1 importador de la hoja | validado | 12 pruebas nuevas; hoja real: 68 v1 + 30 v2, 0 avisos |
-| T-A2 importación a la base real | parcialmente validado | escrituras hechas; `evaluar` solo con resultados E0 hasta 2026-11-23 |
-| T-A3 contrafactual 2026/27 | parcialmente validado | corre sobre la base; bloque nuevo con 10 de 27 partidos jugados |
-| T-A4 veredicto H1 | pendiente | espera los resultados posteriores al 2026-11-23 |
+| T-A2 importación a la base real | validado | `evaluar` repetido con la base hasta 2026-12-03 |
+| T-A3 contrafactual 2026/27 | validado | bloque nuevo: 20 de 27 con resultado en la base (los 7 del 05-dic, en sensibilidad) |
+| T-A4 veredicto H1 | validado | fila 17 de `experimentos.md` |
 | T-B1 `evaluar --csv --desde` | pendiente | D-04 |
 | T-B2 aviso en `--all` | pendiente | D-02 |
 | T-B3 `evaluar` por bloque y configuración | pendiente | |
@@ -266,3 +261,64 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
     cola de goles. No afecta a las conclusiones 1X2.
 - Parcial: el bloque nuevo tiene 10 partidos jugados en la base, no 27. Hay
   que repetirlo tras `actualizar_resultados.py`.
+
+### 2026-12-06 — cierre de T-A2 y T-A3 tras `actualizar_resultados.py`
+
+- El usuario corrió `actualizar_resultados.py`. Base en solo lectura:
+  `('ok',)`; E0 hasta `2026-12-03` (10010 partidos jugados), E1 hasta
+  `2026-11-29`; predicciones sin cambios (`hoja-manual-v1` 68, ids 1–68;
+  `5a937c3…` 10, ids 69–78; `5a937c3+sucio…` 20, ids 79–98); Coventry–Hull
+  sigue `(0, 1)`. 20 automáticas con resultado: los 7 partidos del 05-dic
+  todavía no están en football-data.
+- `python predecir.py evaluar` → `98 predicciones registradas; 88 con resultado, en 3 version(es)`:
+  `hoja-manual-v1` (68) RPS 0.1996, mercado 0.2010, −0.0014 [−0.0113, +0.0084];
+  `5a937c3|…` (10, 21–23 nov) RPS 0.2383, mercado 0.2447, −0.0064 [−0.0209, +0.0078];
+  `5a937c3+sucio|…` (10, 27–29 nov) RPS 0.2544 [0.1843, 0.3288], mercado 0.2506,
+  +0.0037 [−0.0349, +0.0362]; L/E/V predicho 41.7/24.5/33.8, real 20/30/50;
+  goles 2.775 esperados / 3.300 reales.
+- `python scripts/contrafactual_2026.py --procesos 4` →
+  `140 partidos de 2026/2027 a regenerar (130 jugados), 40 cortes distintos`:
+
+| conjunto | n | RPS base | RPS final | final − base | mercado pre | final − mercado | base − mercado | cierre (final − cierre) |
+|---|---|---|---|---|---|---|---|---|
+| bloque nuevo | 20 | 0.2398 | 0.2462 | +0.0064 [−0.0002, +0.0140] | 0.2476 | −0.0014 [−0.0218, +0.0175] | −0.0079 [−0.0291, +0.0122] | 0.2445 (+0.0017 [−0.0166, +0.0192]) |
+| hoja (v1 + nuevo) | 88 | 0.2084 | 0.2099 | +0.0015 [−0.0018, +0.0051] | 0.2116 | −0.0017 [−0.0106, +0.0067] | −0.0032 [−0.0123, +0.0056] | 0.2093 (+0.0006 [−0.0089, +0.0099]) |
+| temporada | 130 | 0.2055 | 0.2077 | +0.0022 [−0.0005, +0.0050] | 0.2078 | −0.0001 [−0.0074, +0.0068] | −0.0023 [−0.0100, +0.0050] | 0.2062 (+0.0015 [−0.0062, +0.0089]) |
+
+  - Dif. media absoluta 1X2 base/final: 1.24 / 1.50 / 1.43 puntos.
+  - L/E/V predicho (base | final) y real: bloque nuevo 43.7/24.8/31.5 |
+    44.2/23.7/32.1 vs 40.0/30.0/30.0, goles 2.79 | 2.81 vs 3.15; hoja
+    44.8/24.4/30.7 | 45.7/23.0/31.4 vs 39.8/30.7/29.5, goles 2.84 | 2.87 vs
+    2.86; temporada 43.7/24.6/31.7 | 44.3/23.2/32.5 vs 43.1/28.5/28.5, goles
+    2.84 | 2.86 vs 2.75.
+  - Peores 7 del bloque nuevo: modelo 0.3881, mercado 0.4037.
+  - Coincidencia: automáticas contra final 30 filas, máx. 1.73 puntos,
+    mediana 0.06, **4 fuera de tolerancia**, todas del 05/06-dic (Aston Villa–Crystal
+    Palace +2.5; Man United–Coventry local −1.5; Brentford–Man City visitante;
+    Newcastle–Sunderland local). `hoja-manual-v1` contra base: igual que antes
+    (máx. 3.46, 33 fuera; explicado en T-A3).
+- Explicación de las 4 (comprobada): regenerando con la base **tal como estaba
+  al registrar** (E0 ≤ 2026-11-23, E1 ≤ 2026-11-29), las 10 predicciones del
+  05-dic dan diferencia máxima **0.00 puntos**, y las 10 del 27-nov (E0 y E1
+  ≤ 2026-11-23) **0.20 puntos**. Con corte simple el 30-nov las del 05-dic
+  quedaban en 1.49. Es decir: en vivo se predijo sin dos jornadas de Premier
+  porque la base no se había actualizado (S6). Criterio de T-A3 cumplido: cada
+  excepción listada y explicada.
+- Sensibilidad para T-A4 (solo lectura; los 7 resultados del 05-dic tomados de
+  la hoja): n = 27; RPS registrado 0.2407, base 0.2346, final 0.2406, mercado
+  0.2437; final − base +0.0060 [+0.00002, +0.0124]; registrado − mercado
+  −0.0030 [−0.0191, +0.0114]; final − mercado −0.0031 [−0.0194, +0.0113];
+  dif. media absoluta 1.22 puntos; empates reales 33.3%.
+
+### 2026-12-06 — T-A4: veredicto sobre H1
+
+- Sección "Seguimiento en vivo 2026/27: veredicto sobre H1" y fila 17 en
+  `docs/experimentos.md`. Cada cifra sale de las salidas de arriba o del
+  registro de T-A2/T-A3; 0.2464 es la media de 0.2383 y 0.2544 (10 + 10).
+- Veredicto con las reglas fijadas: transcripción **no** (0 diferencias);
+  muestra **sí, principal** (registrado +0.041, mercado +0.043 en los mismos
+  partidos); modelo **al límite** (+0.006; IC por encima de cero por 0.00002
+  en los 27, cruza el cero en los 20 de la base; diferencia media 1.2 < 3
+  puntos).
+- Propuesta anotada como pendiente, sin implementar: aviso de base
+  desactualizada en `--all`.
