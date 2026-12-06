@@ -16,9 +16,9 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-T-C4: descanso entre partidos de liga (`futbol/descanso.py`,
-`regularizacion_descanso`). Rama de archivo si se rechaza:
-`rechazado/exp22-descanso`. Después, T-C5 (se ejecuta: T-C2 se aceptó).
+T-C5: reajuste de `xi` y de la fuerza sobre la ponderación mixta aceptada
+(se ejecuta: T-C2 se aceptó). Al terminar, resumen de la Fase C y esperar
+conformidad.
 
 ## Bloqueos
 
@@ -48,7 +48,7 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | T-C1 dos escalas de tiempo | validado (rechazado por D-01) | fila 19; código en `rechazado/exp19-dos-escalas` |
 | T-C2 ponderación mixta | validado (aceptado por D-01) | fila 20; opción inactiva por defecto |
 | T-C3 empate reciente | no ejecutada por condición | fila 21: sesgo positivo en 3 de 7, IC agrupado cruza el 0 |
-| T-C4 descanso | pendiente | |
+| T-C4 descanso | validado (rechazado por D-01) | fila 22; código en `rechazado/exp22-descanso` |
 | T-C5 reajuste de xi y regularización | pendiente | condicional |
 | T-D1 congelar y registrar en paralelo | pendiente | D-05 |
 | T-D2 README §6–§7 | pendiente | |
@@ -517,3 +517,24 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
   código; fila 21 y sección en `docs/experimentos.md`.
 - Desviación: la ficha habla de 95 partidos de la hoja; con la base hasta el
   03-dic hay 88 con resultado (los 7 del 05-dic no). No cambia el veredicto.
+
+### 2026-12-06 — T-C4: descanso entre partidos de liga (rechazado)
+
+- En la rama de archivo: `futbol/descanso.py` (`anotar_descanso`, solo fechas
+  del calendario), campos `descanso_local`/`descanso_visitante` en `Partido`,
+  `regularizacion_descanso` y `beta_descanso` en `DixonColes` (β al final de
+  θ, también en `_ajustar_covarianza`; `predecir` exige el descanso si está
+  activo), y el backtest anota el descanso y lo pasa a `predecir`.
+- Pruebas: `tests/test_descanso.py` (`test_descanso_usa_solo_fechas_anteriores`,
+  `test_inicio_de_temporada_es_diez`) y en `tests/test_dixon_coles.py`
+  `test_gradiente_con_descanso_coincide_con_diferencias_finitas` (3 casos),
+  `test_sin_descanso_el_modelo_no_cambia`,
+  `test_con_descanso_se_ajusta_y_lo_exige_al_predecir`,
+  `test_la_incertidumbre_ignora_el_descanso` → `43 passed in 5.28s`;
+  compileall → código 0; suite → `193 passed in 26.21s`.
+- `--refit 28` (4.1 min) y `--refit 7` (10.3 min): `actual` en las 8
+  temporadas; procedimiento − actual +0.0000 [+0.0000, +0.0000] en los dos.
+  β con todos los datos: −0.095 / −0.088 / −0.052 (ridge 1 / 10 / 100).
+- Decisión (D-01): **rechazado**. Código en `rechazado/exp22-descanso`
+  (cd45406); en `mejoras-fable` nunca entró. Suite al volver:
+  `185 passed in 25.43s`.

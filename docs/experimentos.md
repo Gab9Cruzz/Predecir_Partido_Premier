@@ -57,6 +57,7 @@ probabilidades 1X2 juntas.
 | 19 | Dos escalas de tiempo: nivel de liga y ventaja local con `xi_nivel` ∈ {0.004, 0.008, 0.016} × ridge ∈ {1, 10, 100} (origen móvil) | 3.040 | 0.2015 (reajuste 7) / 0.2021 (reajuste 28) | procedimiento − actual: +0.0000 [−0.0000, +0.0001] (7); +0.0000 [+0.0000, +0.0000] (28) | — | 0.0064 | **rechazado** | El procedimiento elige `actual` en 7 de 8 temporadas (en las 8 con reajuste 28). Adaptar el nivel más rápido empeora el pasado, como en 3 y 5. Código en `rechazado/exp19-dos-escalas` |
 | 20 | **Ponderación temporal mixta**: `peso_corto` ∈ {0.1, 0.25, 0.5} × `xi_corto` ∈ {0.006, 0.012, 0.025} (origen móvil) | 3.040 | 0.2009 (reajuste 7) / 0.2018 (reajuste 28) | procedimiento − actual: −0.0006 [−0.0010, −0.0002] (7); −0.0003 [−0.0006, +0.0000] (28) | — | 0.0091 | **aceptado** | Mejora en los dos subtotales (2018/19–2022/23 −0.0005, 2023/24–2025/26 −0.0007). Para 2026/27 elegiría `peso_corto` 0.5 y `xi_corto` 0.006, en el borde de la rejilla. Sube el ECE 1X2 (0.0063 → 0.0091) |
 | 21 | Empate reciente (diagonal inflada con θ ponderado en el tiempo) | — | — | — | — | — | **no ejecutado por condición** | Sesgo de empates de la línea base positivo en 3 de 7 temporadas (pedía ≥ 6) y agrupado +0.0077 [−0.0086, +0.0235] (pedía IC > 0) |
+| 22 | Descanso entre partidos de liga: β·(z_local − z_visitante), ridge ∈ {1, 10, 100} (origen móvil) | 3.040 | 0.2015 (reajuste 7) / 0.2021 (reajuste 28) | procedimiento − actual: +0.0000 [+0.0000, +0.0000] (7 y 28) | — | 0.0063 | **rechazado** | El procedimiento elige `actual` en las 8 temporadas. β estimado con todos los datos ≈ −0.09 (signo contrario al esperado). Código en `rechazado/exp22-descanso` |
 
 ## Línea base en detalle (fila 1)
 
@@ -762,3 +763,42 @@ Detalles de la línea base (fila 18, `resultados/origen_movil/`):
   de 2024/25, 2025/26 y del inicio de 2026/27 es real pero reciente; con tres
   temporadas no hay base para un parámetro que lo siga, y el experimento 7
   (diagonal inflada con todos los datos) ya empeoraba.
+
+### Descanso entre partidos de liga (fila 22, T-C4) — rechazado
+
+Hipótesis: los días de descanso explican algo de los goles. Para cada partido,
+días desde el partido de liga anterior de cada equipo, calculados **solo con
+las fechas del calendario** (sin partido anterior en 30 días → 10).
+Covariable `z = (clip(días, 3, 10) − 7) / 7`; un parámetro β al final de θ:
+`log λ_local += β·(z_local − z_visitante)` y `log λ_visitante −= β·(…)`, con
+`½·ridge·β²`, |β| ≤ 0.3 y gradiente analítico comprobado. Limitación: la base
+solo tiene Premier y Championship (sin copas ni Europa), así que el descanso
+medido es el de liga y sobrestima el real de los equipos con Europa.
+
+`python scripts/origen_movil.py --experimento descanso --candidato actual: --candidato r1:regularizacion_descanso=1 --candidato r10:regularizacion_descanso=10 --candidato r100:regularizacion_descanso=100`
+con `--refit 28` (4.1 min) y `--refit 7` (10.3 min), 4 procesos.
+
+- El procedimiento elige `actual` en las 8 temporadas con los dos reajustes:
+  RPS 0.2015 (7) y 0.2021 (28), idénticos a la línea base; procedimiento −
+  actual +0.0000 [+0.0000, +0.0000]; contra el mercado pre-partido +0.0049
+  [+0.0031, +0.0068], cierre +0.0061 [+0.0041, +0.0082]; ECE iguales a la
+  fila 18 (1X2 0.0063, +2.5 0.0189, ambos marcan 0.0206). Con reajuste 28 el
+  procedimiento elegiría `r100` para 2026/27; con 7, `actual`.
+- RPS medio de cada candidato por tramo (reajuste 7):
+
+  | candidato | 2002/03–2017/18 | 2018/19–2025/26 | 2023/24–2025/26 |
+  |---|---|---|---|
+  | actual | 0.19578 | 0.20151 | 0.20259 |
+  | r1 | 0.19583 | 0.20148 | 0.20221 |
+  | r10 | 0.19582 | 0.20148 | 0.20223 |
+  | r100 | 0.19580 | 0.20148 | 0.20234 |
+
+- Con todos los datos (hasta 2026-12-03): β = −0.095 (ridge 1), −0.088 (10),
+  −0.052 (100): más descanso relativo, **menos** goles relativos, al revés de
+  la hipótesis. Reparto del descanso medido: ≤ 3 días 20.8%, 4–5 20.1%, 6–8
+  40.7%, ≥ 9 18.5%.
+- Decisión: **rechazado** por D-01. Observación, sin actuar sobre ella: el
+  descanso empeora 2002/03–2017/18 y mejora 2023/24–2025/26 (−0.0004), el
+  patrón de "mejora solo reciente" que D-01 no permite adoptar; y el signo de
+  β apunta a un confusor (calendario de copas y Europa que la base no tiene)
+  más que a un efecto del descanso.
