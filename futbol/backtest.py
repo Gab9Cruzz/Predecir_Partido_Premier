@@ -33,6 +33,7 @@ from itertools import repeat
 
 import numpy as np
 
+from futbol import evaluacion
 from futbol.fuentes.base import Partido
 from futbol.modelo.ascenso import mapa_ascendidos
 from futbol.modelo.dixon_coles import (
@@ -481,3 +482,49 @@ def optimizar_xi(partidos: list[Partido],
 
     mejor = min(resultados, key=lambda r: r[1])[0]
     return mejor, resultados
+
+
+# ------------------------------------------------------------- origen movil
+
+def seleccion_origen_movil(detalles: dict[str, list[dict]], temporadas_objetivo: list[str],
+                           primera_temporada_seleccion: str = "2002/2003",
+                           ) -> tuple[list[dict], dict[str, str]]:
+    """Protocolo de origen movil (D-01 de docs/DECISIONS.md).
+
+    `detalles` es candidato -> detalle walk-forward de un backtest. Para cada
+    temporada S de `temporadas_objetivo` se elige el candidato con menor RPS
+    medio en las temporadas [primera_temporada_seleccion, S) -- solo el
+    pasado de S -- y se toman sus filas de S. Empate: gana el primero del
+    diccionario, que debe ser la configuracion actual.
+
+    Para que los candidatos se comparen en los mismos partidos, solo cuentan
+    los partidos que estan en todos los detalles.
+
+    Devuelve (detalle "cosido" de las temporadas objetivo, S -> candidato)."""
+    if not detalles:
+        raise ValueError("No hay candidatos.")
+    claves_comunes = set.intersection(*({evaluacion._clave(f) for f in filas}
+                                        for filas in detalles.values()))
+    comunes = {nombre: [f for f in filas if evaluacion._clave(f) in claves_comunes]
+               for nombre, filas in detalles.items()}
+
+    cosido: list[dict] = []
+    elegidos: dict[str, str] = {}
+    for temporada in temporadas_objetivo:
+        mejor: tuple[float, str] | None = None
+        for nombre, filas in comunes.items():
+            previas = [f for f in filas
+                       if primera_temporada_seleccion <= f["temporada"] < temporada]
+            # Sin fuga: nada de la temporada elegida ni posterior decide la
+            # eleccion. Con raise y no con assert, que `python -O` borraria.
+            if any(f["temporada"] >= temporada for f in previas):
+                raise AssertionError(f"Fuga en la seleccion de {temporada}")
+            if not previas:
+                raise ValueError(f"No hay temporadas anteriores a {temporada} para elegir.")
+            rps_medio = float(evaluacion.rps_por_partido(
+                evaluacion._trio(previas, "p"), evaluacion._reales(previas)).mean())
+            if mejor is None or rps_medio < mejor[0]:
+                mejor = (rps_medio, nombre)
+        elegidos[temporada] = mejor[1]
+        cosido += [f for f in comunes[mejor[1]] if f["temporada"] == temporada]
+    return cosido, elegidos

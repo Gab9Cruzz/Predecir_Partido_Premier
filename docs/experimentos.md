@@ -53,6 +53,7 @@ probabilidades 1X2 juntas.
 | 15 | Calibración de +2.5 goles y de ambos marcan (Platt / isotónica) | 7.220 | — | Brier +2.5: −0.00001 [−0.00056, +0.00052] (Platt) | — | ECE +2.5: 0.0171 → 0.0093 | **rechazado** | Baja el ECE pero no el Brier; la isotónica empeora ambos marcan (+0.00063) |
 | 16 | Mezclar modelo y mercado (regresión logística, walk-forward) | 6.840 | 0.1934 (mezcla) / 0.1932 (mercado) | mezcla − mercado: +0.00019 [−0.00009, +0.00047] | — | — | **rechazado** | Peso del modelo ≈ 0.14 (0.06 contra el cierre); la mezcla no le gana al mercado |
 | 17 | Seguimiento en vivo 2026/27: ¿por qué subió el RPS? (veredicto sobre H1, sin cambiar el modelo) | 27 (bloque nuevo) | 0.2407 registrado / 0.2437 mercado | final − base: +0.0060 [+0.0000, +0.0124] (27); +0.0064 [−0.0002, +0.0140] (20, solo base) | — | — | **diagnóstico** | Sobre todo muestra: el mercado subió lo mismo que el modelo (+0.043 contra +0.041). Efecto del modelo pequeño y al límite (~+0.006); transcripción: 0 |
+| 18 | **Línea base de origen móvil** (D-01): configuración actual, Premier 2018/19–2025/26 | 3.040 | 0.2015 (reajuste 7) / 0.2021 (reajuste 28) | referencia de la Fase C; contra el mercado pre-partido +0.0049 [+0.0031, +0.0068], contra el cierre +0.0061 [+0.0041, +0.0082] | — | 0.0063 | referencia | Cada experimento de la Fase C se compara con esta fila; sesgo de selección a su favor en S ≤ 2022/23 (R8) |
 
 ## Línea base en detalle (fila 1)
 
@@ -568,4 +569,42 @@ corrido `actualizar_resultados.py`. Con los datos completos, cuatro
 probabilidades cambian entre 1.0 y 1.7 puntos. Queda como propuesta pendiente
 (fuera del alcance de T-B2 tal como está escrita): que `--all` avise si la base
 no tiene resultados de partidos ya jugados.
+
+## Fase C (plan v2) — protocolo de origen móvil
+
+Protocolo (D-01 de `docs/DECISIONS.md`): para cada temporada S de 2018/19 a
+2025/26 se elige el candidato con mejor RPS en 2002/03 … S − 1 (solo partidos
+comunes a todos los candidatos; empate → configuración actual) y se puntúa S
+con él. Las predicciones son walk-forward (Premier + Championship para
+entrenar, solo Premier puntúa, corrección de ascenso). Aceptación: IC 95% de
+procedimiento − actual en el agregado entero por debajo de cero. Cribado con
+reajuste cada 28 días; confirmación con 7. Script: `scripts/origen_movil.py`
+(caché en `resultados/origen_movil/`).
+
+### Línea base (fila 18)
+
+`python scripts/origen_movil.py --experimento linea-base --candidato actual: --refit 7 --procesos 4`
+(y lo mismo con `--refit 28`). Datos: 24.578 partidos hasta 2026-12-03.
+
+| temporada | n | RPS actual (7) | RPS actual (28) | mercado pre | cierre |
+|---|---|---|---|---|---|
+| 2018/19 | 380 | 0.1865 | 0.1871 | 0.1852 | 0.1847 |
+| 2019/20 | 380 | 0.1993 | 0.1993 | 0.1988 | 0.1985 |
+| 2020/21 | 380 | 0.2175 | 0.2177 | 0.2139 | 0.2113 |
+| 2021/22 | 380 | 0.1921 | 0.1930 | 0.1887 | 0.1889 |
+| 2022/23 | 380 | 0.2088 | 0.2103 | 0.1992 | 0.1974 |
+| 2023/24 | 380 | 0.1882 | 0.1887 | 0.1832 | 0.1801 |
+| 2024/25 | 380 | 0.2056 | 0.2060 | 0.1975 | 0.1962 |
+| 2025/26 | 380 | 0.2139 | 0.2147 | 0.2060 | 0.2057 |
+| **agregado** | 3.040 | **0.2015** | 0.2021 | 0.1966 | 0.1954 |
+
+- Contra el mercado (reajuste 7): pre-partido +0.0049 [+0.0031, +0.0068];
+  cierre +0.0061 [+0.0041, +0.0082]. Con reajuste 28: +0.0055 y +0.0067.
+- ECE (reajuste 7): 1X2 0.0063, +2.5 0.0189, ambos marcan 0.0206.
+- Tiempo de pared (4 procesos): 3.4 min con reajuste 7 y 1.5 min con 28, por
+  candidato. Un experimento de 10 candidatos cuesta ~15 min de cribado.
+- El modelo pierde contra el mercado pre-partido en las 8 temporadas (reajuste
+  7): +0.0013, +0.0005, +0.0036, +0.0034 de 2018/19 a 2021/22 y +0.0096,
+  +0.0050, +0.0081, +0.0079 de 2022/23 a 2025/26. La brecha es mayor en las
+  cuatro últimas.
 

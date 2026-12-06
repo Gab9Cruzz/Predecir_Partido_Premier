@@ -18,6 +18,11 @@ hold-out    2023/24, 2024/25 y 2025/26. Se evalua UNA sola vez, al final,
 
 La temporada en curso no pertenece a ninguno de los dos: es la evidencia en
 vivo, que se sigue con `predecir.py evaluar`.
+
+Plan v2 (D-01 de docs/DECISIONS.md): el hold-out ya se evaluo, asi que los
+experimentos nuevos se deciden por origen movil (`scripts/origen_movil.py`):
+cada temporada de 2018/19 a 2025/26 se puntua con lo elegido solo con las
+anteriores. La temporada en curso sigue sin puntuarse en ningun backtest.
 """
 
 from __future__ import annotations
@@ -30,6 +35,15 @@ import numpy as np
 
 ULTIMA_TEMPORADA_DESARROLLO = "2022/2023"
 TEMPORADAS_HOLDOUT = ("2023/2024", "2024/2025", "2025/2026")
+
+# Origen movil (D-01, plan v2): cada una de estas temporadas se puntua con la
+# configuracion elegida solo con las anteriores (desde PRIMERA_TEMPORADA_SELECCION).
+# La temporada en curso (2026/27 en adelante) nunca se puntua en un backtest:
+# es la prueba limpia, en vivo.
+TEMPORADAS_ORIGEN_MOVIL = ("2018/2019", "2019/2020", "2020/2021", "2021/2022", "2022/2023",
+                           "2023/2024", "2024/2025", "2025/2026")
+PRIMERA_TEMPORADA_SELECCION = "2002/2003"
+ULTIMA_TEMPORADA_BACKTEST = "2025/2026"
 
 N_REMUESTREOS = 10_000
 SEMILLA_BOOTSTRAP = 20261115
@@ -50,12 +64,18 @@ _COLUMNAS_ENTERAS = {"goles_local", "goles_visitante"}
 
 
 def temporadas_del_protocolo(protocolo: str, disponibles: set[str]) -> set[str]:
-    """Temporadas que se puntuan en cada parte del protocolo."""
+    """Temporadas que se puntuan en cada parte del protocolo. En
+    'origen-movil' son todas las que sirven para elegir o puntuar (2002/03 a
+    2025/26); la seleccion por temporada la hace backtest.seleccion_origen_movil."""
     if protocolo == "dev":
         return {t for t in disponibles if t <= ULTIMA_TEMPORADA_DESARROLLO}
     if protocolo == "holdout":
         return set(TEMPORADAS_HOLDOUT) & disponibles
-    raise ValueError(f"Protocolo desconocido: {protocolo!r} (usa 'dev' o 'holdout').")
+    if protocolo == "origen-movil":
+        return {t for t in disponibles
+                if PRIMERA_TEMPORADA_SELECCION <= t <= ULTIMA_TEMPORADA_BACKTEST}
+    raise ValueError(f"Protocolo desconocido: {protocolo!r} "
+                     "(usa 'dev', 'holdout' u 'origen-movil').")
 
 
 # ---------------------------------------------------------- metricas por partido

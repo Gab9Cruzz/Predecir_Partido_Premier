@@ -16,8 +16,8 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-**Fin de la Fase B: entregado el resumen de §9 y esperando la conformidad del
-usuario.** No empezar la Fase C (T-C0) sin ella.
+T-C1: dos escalas de tiempo (`xi_nivel`, `regularizacion_nivel`). Rama de
+archivo si se rechaza: `rechazado/exp19-dos-escalas`.
 
 ## Bloqueos
 
@@ -43,7 +43,7 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | T-B1 `evaluar --csv --desde` | validado | D-04 aprobada y migrada |
 | T-B2 aviso en `--all` | validado | D-02 aprobada e implementada |
 | T-B3 `evaluar` por bloque y configuración | validado | |
-| T-C0 origen móvil + línea base | pendiente | |
+| T-C0 origen móvil + línea base | validado | fila 18 |
 | T-C1 dos escalas de tiempo | pendiente | |
 | T-C2 ponderación mixta | pendiente | |
 | T-C3 empate reciente | pendiente | condicional |
@@ -429,3 +429,33 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
     - `hoja-manual-v1` por mes: 2026-08 n 8 +0.0164 [−0.0127, +0.0438];
       2026-09 n 29 −0.0136 [−0.0282, −0.0006]; 2026-10 n 21 +0.0078
       [−0.0103, +0.0263]; (2026-11 en la salida completa).
+
+### 2026-12-06 — Fase B aprobada; T-C0: origen móvil y línea base
+
+- El usuario respondió "Dale comienza" al resumen de la Fase B: conformidad.
+- `futbol/backtest.py`: `seleccion_origen_movil(detalles, temporadas_objetivo,
+  primera_temporada_seleccion)`; solo partidos comunes a todos los candidatos;
+  empate → el primero; comprobación de fuga con `raise AssertionError` (no
+  `assert`, que `python -O` quitaría).
+- `futbol/evaluacion.py`: `TEMPORADAS_ORIGEN_MOVIL`, `PRIMERA_TEMPORADA_SELECCION`,
+  `ULTIMA_TEMPORADA_BACKTEST` y el protocolo `"origen-movil"` (2002/03–2025/26).
+- `scripts/origen_movil.py` (no toca la CLI pública ni `cmd_backtest`): caché
+  por huella de configuración + reajuste + datos (n, última fecha, goles).
+- `tests/test_origen_movil.py`: las 4 de la ficha
+  (`test_ninguna_temporada_se_elige_con_datos_propios_o_posteriores`,
+  `test_cambiar_el_futuro_no_cambia_la_eleccion_del_pasado`,
+  `test_con_un_solo_candidato_el_cosido_es_ese_candidato`,
+  `test_la_temporada_en_curso_nunca_se_puntua`) más
+  `test_empate_gana_el_primero_y_sin_pasado_falla`,
+  `test_solo_cuentan_los_partidos_comunes`, `test_parsear_candidato` →
+  `7 passed in 2.13s`.
+- compileall → código 0; `python -m pytest -q` → `176 passed in 24.12s`.
+- Línea base real:
+  - `--refit 28 --procesos 4` → `actual: 9120 partidos en 1.5 min`; agregado
+    2018/19–2025/26 (3040): RPS 0.2021; − mercado pre +0.0055 [+0.0036, +0.0075];
+    − cierre +0.0067 [+0.0046, +0.0088]; ECE 1X2 0.0042, +2.5 0.0199, ambos 0.0192.
+  - `--refit 7 --procesos 4` → `actual: 9120 partidos en 3.4 min`; RPS 0.2015;
+    − mercado pre +0.0049 [+0.0031, +0.0068]; − cierre +0.0061 [+0.0041, +0.0082];
+    ECE 1X2 0.0063, +2.5 0.0189, ambos 0.0206. Por temporada: ver fila 18 de
+    `docs/experimentos.md`.
+  - Configuración para 2026/27: `actual`.
