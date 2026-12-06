@@ -15,10 +15,10 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-T-A1: importador de la hoja. Al empezar, volver a copiar la hoja nueva a
-`datos/seguimiento_predicciones.csv` (ruta de `PLAN_v2.md` §1.3 bis) y adaptar
-`test_la_hoja_manual_se_importa_una_sola_vez`, que hoy depende de las 68 filas
-de la hoja vieja (ver registro de T-00).
+T-A2: **detenida esperando al usuario**. Necesita: (1) el resultado correcto
+de Coventry–Hull del 28-ago, (2) la opción de D-03, (3) autorización explícita
+para escribir en la base y (4) que se corra `actualizar_resultados.py` (la
+sesión no tiene permiso para ejecutarlo).
 
 ## Bloqueos
 
@@ -37,8 +37,8 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | tarea | estado | notas |
 |---|---|---|
 | T-00 precondiciones y commit del plan | validado | `actualizar_resultados.py` sin correr (la ficha lo excluye; bloquea T-A2) |
-| T-A1 importador de la hoja | pendiente | |
-| T-A2 importación a la base real | pendiente | requiere autorización y D-03 |
+| T-A1 importador de la hoja | validado | 12 pruebas nuevas; hoja real: 68 v1 + 30 v2, 0 avisos |
+| T-A2 importación a la base real | pendiente | esperando: Coventry–Hull, D-03, autorización, `actualizar_resultados.py` |
 | T-A3 contrafactual 2026/27 | pendiente | |
 | T-A4 veredicto H1 | pendiente | |
 | T-B1 `evaluar --csv --desde` | pendiente | D-04 |
@@ -125,3 +125,40 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
     `python -m pytest -q` → `130 passed in 24.17s`.
   - `git log -1 --stat` → solo `docs/DECISIONS.md`, `docs/PLAN_v2.md`,
     `docs/PROGRESS.md`.
+
+### 2026-12-05 — T-A1: importador de la hoja
+
+- Hoja nueva copiada a `datos/seguimiento_predicciones.csv` desde la ruta de
+  `PLAN_v2.md` §1.3 bis. Diferencias con la hoja vieja en el bloque v1:
+  Coventry–Hull (línea 3) pasa de `0,1,0-1,Visitante` a `1,0,1-0,Local`, y
+  Man City–Coventry (línea 14) gana el valor `Sí` en la celda calculada
+  `Acierto Ambos Marcan`, que estaba vacía. Es decir, la hoja vieja coincidía con la base (0-1) y el
+  usuario cambió el resultado en la hoja nueva.
+- `scripts/importar_seguimiento.py`: `leer_hoja(ruta)` (pura, sin base) e
+  `importar(ruta, conn, bloques=("v1", "v2"))`; constantes `VERSION_V1`,
+  `VERSION_V2`; `--bloques` en la línea de comandos del script; separador
+  "Nuevo Metodo" en cualquier celda, sin tildes ni mayúsculas, buscado antes
+  de descartar filas vacías; duplicados exactos y no exactos; `1/X/2`;
+  marcadores con espacios; aviso `resultado_distinto` contra la base (sin
+  modificarla). Cambio de comportamiento: una fila con equipos y sin
+  probabilidad local antes se ignoraba en silencio; ahora es aviso de formato.
+- `tests/datos/hoja_ejemplo.csv` (14 filas, 29 columnas) y
+  `tests/test_importar_seguimiento.py` (12 pruebas: las 10 de la ficha más
+  `test_el_separador_se_reconoce_sin_tildes_ni_mayusculas`,
+  `test_marcador_real_distinto_de_los_goles_es_error_de_formato` y
+  `test_probabilidad_vacia_es_none`).
+- `tests/test_registro.py::test_la_hoja_manual_se_importa_una_sola_vez`:
+  versión esperada `hoja-manual` → `imp.VERSION_V1` y `sin_partido` 66 → 96.
+  La prueba lee la hoja real, que ahora tiene 98 partidos (68 + 30), y la base
+  en memoria tiene 2. No pierde rigor: sigue comprobando igualdades exactas.
+- Validación:
+  - `python -m pytest -q tests/test_importar_seguimiento.py tests/test_registro.py`
+    → `21 passed in 4.62s`.
+  - `python -m compileall -q predecir.py futbol BD_SQLITE scripts tests` → código 0.
+  - `python -m pytest -q` → `143 passed in 23.92s`.
+  - `leer_hoja` sobre la hoja real (solo lectura) → 68 v1, 30 v2,
+    `{'separador': True, 'duplicados': 0, 'conflictos': [], 'formato': [], '1x2_incoherente': []}`;
+    3 filas sin resultado; probabilidad vacía solo en Man City–Coventry
+    (`p_ambos_marcan`).
+  - `python scripts/importar_seguimiento.py --bloques v3` →
+    `error: --bloques acepta v1, v2 separados por comas` (sale antes de abrir la base).

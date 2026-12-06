@@ -151,8 +151,9 @@ def test_la_hoja_manual_se_importa_una_sola_vez(conn):
     if not hoja.exists():
         pytest.skip("falta datos/seguimiento_predicciones.csv")
     primera = imp.importar(hoja, conn)
-    assert primera["importadas"] == 2 and primera["sin_partido"] == 66
+    # La hoja real tiene 98 partidos (68 del bloque v1 y 30 del v2): 2 en la base.
+    assert primera["importadas"] == 2 and primera["sin_partido"] == 96
     segunda = imp.importar(hoja, conn)
     assert segunda["importadas"] == 0 and segunda["ya_estaban"] == 2
-    detalle = registro.detalle_por_version(conn)["hoja-manual"]
+    detalle = registro.detalle_por_version(conn)[imp.VERSION_V1]
     assert len(detalle) == 2 and all(f["cuotas_de_base"] is False for f in detalle)

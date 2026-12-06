@@ -1,0 +1,15 @@
+Fecha registro,Local,Visitante,xG Local,xG Visitante,Marcador top (predicho),Prob. marcador top %,Prob. Local %,Cuota justa Local,Prob. Empate %,Cuota justa Empate,Prob. Visitante %,Cuota justa Visitante,Predicción 1X2,Prob. +1.5 goles %,Prob. +2.5 goles %,Prob. +3.5 goles %,Prob. Ambos Marcan %,Prob. Local -1.5 %,Prob. Doble Op. 1X %,Prob. Doble Op. X2 %,Goles reales Local,Goles reales Visitante,Marcador real,Resultado real 1X2,Acierto 1X2,Acierto marcador exacto,Acierto +2.5 goles,Acierto Ambos Marcan
+2026-08-28,Bournemouth,Everton,1.44,1.05,1-1,13.1,45.3,2.21,27.6,3.63,27.1,3.69,Local,71.6,45.3,24,50.2,22.4,72.9,54.7,1,1,1-1,Empate,No,Sí,Sí,Sí
+2026-08-28,Coventry,Hull,2.06,1.15,1-1,10,57.9,1.73,21.8,4.58,20.2,4.94,Local,83.5,62.3,40,60.1,35.4,79.8,42.1,1,0,1-0,Local,Sí,No,No,No
+2026-08-28,Bournemouth,Everton,1.44,1.05,1-1,13.1,45.3,2.21,27.6,3.63,27.1,3.69,Local,71.6,45.3,24,50.2,22.4,72.9,54.7,1,1,1-1,Empate,No,Sí,Sí,Sí
+2026-08-30,Arsenal,Chelsea,1.2,1.25,1-1,12.5,36,2.78,30,3.33,34,2.94,Local,70,45,22,50,12,66,64,2,2,2-2,Empate,No,No,Sí,Sí
+2026-09-13,Liverpool,Wolves,2.3,0.7,2-0,14,70,1.43,18,5.56,12,8.33,Local,80,60,35,45,48,88,30,3,0,3-0,Local,Sí,No,Sí,No
+2026-09-13,Liverpool,Wolves,2.3,0.7,2-0,14,71,1.41,17,5.88,12,8.33,Local,80,60,35,45,48,88,29,3,0,3-0,Local,Sí,No,Sí,No
+,,,Nuevo Metodo,,,,,,,,,,,,,,,,,,,,,,,,,
+2026-11-21,Man City,Fulham,2.2,0.82,2 - 0,11.9,68.9,1.45,18.6,5.39,12.5,7.97,1,80.2,57.9,35.5,49.5,45,87.5,31.1,1,1,1 - 1,Empate,No,No,No,No
+2026-11-22,Brentford,Man United,1.22,1.7,1 - 1,11.2,27.5,3.64,23.9,4.19,48.6,2.06,2,78.9,56,33.6,,11.3,51.4,72.5,0,2,0-2,Visitante,Sí,No,No,No
+2026-12-06,Newcastle,Sunderland,1.8,0.9,1 - 0,12.1,58.6,1.71,22.9,4.37,18.5,5.4,local,75.2,50.7,28.6,49.6,33.6,81.5,41.4,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+Leyenda:,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+Columnas A-U: pega aquí los datos que imprime el script predecir.py para cada partido.,,,,,,,,,,,,,,,,,,,,,,,,,,,,
