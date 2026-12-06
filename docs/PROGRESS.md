@@ -16,8 +16,8 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-T-C1: dos escalas de tiempo (`xi_nivel`, `regularizacion_nivel`). Rama de
-archivo si se rechaza: `rechazado/exp19-dos-escalas`.
+T-C2: ponderación temporal mixta (`peso_corto`, `xi_corto`). Rama de archivo
+si se rechaza: `rechazado/exp20-peso-mixto`.
 
 ## Bloqueos
 
@@ -44,7 +44,7 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | T-B2 aviso en `--all` | validado | D-02 aprobada e implementada |
 | T-B3 `evaluar` por bloque y configuración | validado | |
 | T-C0 origen móvil + línea base | validado | fila 18 |
-| T-C1 dos escalas de tiempo | pendiente | |
+| T-C1 dos escalas de tiempo | validado (rechazado por D-01) | fila 19; código en `rechazado/exp19-dos-escalas` |
 | T-C2 ponderación mixta | pendiente | |
 | T-C3 empate reciente | pendiente | condicional |
 | T-C4 descanso | pendiente | |
@@ -459,3 +459,25 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
     ECE 1X2 0.0063, +2.5 0.0189, ambos 0.0206. Por temporada: ver fila 18 de
     `docs/experimentos.md`.
   - Configuración para 2026/27: `actual`.
+
+### 2026-12-06 — T-C1: dos escalas de tiempo (rechazado)
+
+- `futbol/modelo/dixon_coles.py` (en la rama de archivo): `xi_nivel`,
+  `regularizacion_nivel`, `_Etapa1`, `_objetivo_y_gradiente_nivel` y
+  `_derivadas_tau` (factorizada del objetivo principal); `hiperparametros()`
+  solo lista las opciones si `xi_nivel` está activo.
+- Pruebas nuevas: `test_gradiente_nivel_coincide_con_diferencias_finitas` (3
+  casos, ρ ≠ 0, dos ligas), `test_sin_xi_nivel_el_modelo_no_cambia`,
+  `test_con_regularizacion_nivel_enorme_es_la_etapa_1`,
+  `test_xi_nivel_menor_que_xi_falla` → `tests/test_dixon_coles.py`:
+  `32 passed in 4.65s`; compileall → código 0; suite → `182 passed in 23.78s`.
+- Cribado `--refit 28 --procesos 4` (10 candidatos, 11.8 min): elegido `actual`
+  en las 8 temporadas; procedimiento − actual +0.0000 [+0.0000, +0.0000].
+- Confirmación `--refit 7 --procesos 4` (30.1 min): `actual` en 7 de 8
+  (2024/25 → `xn0.004_r100`); RPS 0.2015 contra 0.2015; procedimiento − actual
+  +0.0000 [−0.0000, +0.0001]; ECE 1X2 0.0064, +2.5 0.0217, ambos 0.0216.
+  Veredicto del script: "sin diferencia demostrable (el intervalo cruza el cero)".
+- Decisión (D-01): **rechazado**. Código commiteado en
+  `rechazado/exp19-dos-escalas` (dc72d93); en `mejoras-fable` nunca entró, así
+  que no hubo nada que revertir. Fila 19 y sección en `docs/experimentos.md`.
+- Suite en `mejoras-fable` tras volver: `176 passed in 24.31s`.

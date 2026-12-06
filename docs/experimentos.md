@@ -54,6 +54,7 @@ probabilidades 1X2 juntas.
 | 16 | Mezclar modelo y mercado (regresión logística, walk-forward) | 6.840 | 0.1934 (mezcla) / 0.1932 (mercado) | mezcla − mercado: +0.00019 [−0.00009, +0.00047] | — | — | **rechazado** | Peso del modelo ≈ 0.14 (0.06 contra el cierre); la mezcla no le gana al mercado |
 | 17 | Seguimiento en vivo 2026/27: ¿por qué subió el RPS? (veredicto sobre H1, sin cambiar el modelo) | 27 (bloque nuevo) | 0.2407 registrado / 0.2437 mercado | final − base: +0.0060 [+0.0000, +0.0124] (27); +0.0064 [−0.0002, +0.0140] (20, solo base) | — | — | **diagnóstico** | Sobre todo muestra: el mercado subió lo mismo que el modelo (+0.043 contra +0.041). Efecto del modelo pequeño y al límite (~+0.006); transcripción: 0 |
 | 18 | **Línea base de origen móvil** (D-01): configuración actual, Premier 2018/19–2025/26 | 3.040 | 0.2015 (reajuste 7) / 0.2021 (reajuste 28) | referencia de la Fase C; contra el mercado pre-partido +0.0049 [+0.0031, +0.0068], contra el cierre +0.0061 [+0.0041, +0.0082] | — | 0.0063 | referencia | Cada experimento de la Fase C se compara con esta fila; sesgo de selección a su favor en S ≤ 2022/23 (R8) |
+| 19 | Dos escalas de tiempo: nivel de liga y ventaja local con `xi_nivel` ∈ {0.004, 0.008, 0.016} × ridge ∈ {1, 10, 100} (origen móvil) | 3.040 | 0.2015 (reajuste 7) / 0.2021 (reajuste 28) | procedimiento − actual: +0.0000 [−0.0000, +0.0001] (7); +0.0000 [+0.0000, +0.0000] (28) | — | 0.0064 | **rechazado** | El procedimiento elige `actual` en 7 de 8 temporadas (en las 8 con reajuste 28). Adaptar el nivel más rápido empeora el pasado, como en 3 y 5. Código en `rechazado/exp19-dos-escalas` |
 
 ## Línea base en detalle (fila 1)
 
@@ -608,3 +609,59 @@ reajuste cada 28 días; confirmación con 7. Script: `scripts/origen_movil.py`
   +0.0050, +0.0081, +0.0079 de 2022/23 a 2025/26. La brecha es mayor en las
   cuatro últimas.
 
+
+### Dos escalas de tiempo (fila 19, T-C1) — rechazado
+
+Hipótesis: el nivel de goles de cada liga y la ventaja de local cambian más
+rápido que la fuerza de los equipos. Ajuste en dos etapas: la etapa 1 es el
+ajuste actual completo (pesos con `xi` = 0.0018); la etapa 2 reestima solo
+`mu` por liga y la ventaja con pesos `exp(-xi_nivel·días)`, con ataque,
+defensa y ρ fijos y un ridge `regularizacion_nivel` que ancla a la etapa 1.
+Gradiente analítico comprobado contra diferencias finitas. A diferencia de 3 y
+5, el decaimiento es continuo en días y no hay parámetros por temporada.
+
+`python scripts/origen_movil.py --experimento dos-escalas --candidato actual: --candidato xn0.004_r1:xi_nivel=0.004,regularizacion_nivel=1 …`
+(los 9 de la rejilla), con `--refit 28` (cribado, 11.8 min) y `--refit 7`
+(confirmación, 30.1 min), 4 procesos.
+
+| temporada | n | RPS proc. (7) | RPS actual (7) | elegido (7) | elegido (28) | mercado pre | cierre |
+|---|---|---|---|---|---|---|---|
+| 2018/19 | 380 | 0.1865 | 0.1865 | actual | actual | 0.1852 | 0.1847 |
+| 2019/20 | 380 | 0.1993 | 0.1993 | actual | actual | 0.1988 | 0.1985 |
+| 2020/21 | 380 | 0.2175 | 0.2175 | actual | actual | 0.2139 | 0.2113 |
+| 2021/22 | 380 | 0.1921 | 0.1921 | actual | actual | 0.1887 | 0.1889 |
+| 2022/23 | 380 | 0.2088 | 0.2088 | actual | actual | 0.1992 | 0.1974 |
+| 2023/24 | 380 | 0.1882 | 0.1882 | actual | actual | 0.1832 | 0.1801 |
+| 2024/25 | 380 | 0.2059 | 0.2056 | xn0.004_r100 | actual | 0.1975 | 0.1962 |
+| 2025/26 | 380 | 0.2139 | 0.2139 | actual | actual | 0.2060 | 0.2057 |
+| **agregado** | 3.040 | **0.2015** | 0.2015 | | | 0.1966 | 0.1954 |
+
+- Procedimiento − actual (reajuste 7): +0.0000 [−0.0000, +0.0001]; subtotal
+  2018/19–2022/23 +0.0000 [+0.0000, +0.0000]; 2023/24–2025/26 +0.0001
+  [−0.0000, +0.0002]. Con reajuste 28: +0.0000 [+0.0000, +0.0000] en todo.
+- Contra el mercado (7): pre-partido +0.0050 [+0.0031, +0.0068]; cierre
+  +0.0062 [+0.0041, +0.0082].
+- ECE del procedimiento (7): 1X2 0.0064, +2.5 0.0217, ambos marcan 0.0216
+  (actual: 0.0063, 0.0189, 0.0206).
+- Configuración que se elegiría para 2026/27: `actual`.
+- RPS medio de cada candidato por tramo (reajuste 7; el procedimiento solo
+  mira la ventana anterior a cada temporada):
+
+  | candidato | 2002/03–2017/18 | 2018/19–2025/26 | 2023/24–2025/26 |
+  |---|---|---|---|
+  | actual | 0.19578 | 0.20151 | 0.20259 |
+  | xn0.004_r1 / r10 | 0.19585 | 0.20144 | 0.20268 |
+  | xn0.004_r100 | 0.19583 | 0.20145 | 0.20266 |
+  | xn0.008_r1 | 0.19599 | 0.20148 | 0.20278 |
+  | xn0.008_r10 | 0.19597 | 0.20147 | 0.20276 |
+  | xn0.008_r100 | 0.19587 | 0.20145 | 0.20269 |
+  | xn0.016_r1 | 0.19626 | 0.20165 | 0.20289 |
+  | xn0.016_r10 | 0.19616 | 0.20161 | 0.20285 |
+  | xn0.016_r100 | 0.19589 | 0.20149 | 0.20269 |
+
+- Decisión: **rechazado** por D-01 (el IC cruza el cero). Mirado a posteriori,
+  `xi_nivel` = 0.004 rebaja 0.00007 el RPS de 2018/19–2025/26, pero lo hace en
+  2018/19–2022/23 y empeora 2023/24–2025/26, y el procedimiento no podía verlo
+  antes de cada temporada: no es una mejora utilizable. Más `xi_nivel` empeora
+  en todos los tramos; el ridge entre 1 y 10 casi no cambia nada (la suma de
+  pesos de la etapa 2 es de miles de partidos).
