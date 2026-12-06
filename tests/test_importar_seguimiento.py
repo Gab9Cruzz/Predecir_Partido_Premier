@@ -236,3 +236,47 @@ def test_bloques_filtra_lo_importado(conn):
 
     with pytest.raises(ValueError):
         imp.importar(HOJA, conn, bloques=("v3",))
+
+
+def test_xg_vacio_es_error_de_formato(tmp_path):
+    # lambda_local es NOT NULL en la tabla: sin xG la fila no se puede importar.
+    def cambio(fs):
+        _fila(fs, "Arsenal")[_columna(fs, "xG Local")] = ""
+    filas, avisos = imp.leer_hoja(_hoja_modificada(tmp_path, cambio))
+    assert "Arsenal" not in _por_local(filas)
+    assert len(avisos["formato"]) == 1 and "Arsenal" in avisos["formato"][0]
+
+
+def _automatica(conn, local: str, version: str = "abc|xi=1", **cambios) -> None:
+    """Inserta una prediccion automatica copiada de la fila de la hoja (con `cambios`)."""
+    filas, _ = imp.leer_hoja(HOJA)
+    fila = {**_por_local(filas)[local], **cambios}
+    partido_id = imp._buscar_partido(conn, fila)[0]
+    conn.execute(
+        f"""INSERT INTO predicciones (fecha_prediccion, partido_id, version_modelo, origen,
+                lambda_local, lambda_visitante, marcador_top, {", ".join(imp.CAMPOS_AUDITADOS)})
+            VALUES (?, ?, ?, 'automatico', ?, ?, ?, {", ".join("?" * len(imp.CAMPOS_AUDITADOS))})""",
+        ("2026-11-20T10:00:00", partido_id, version, fila["lambda_local"],
+         fila["lambda_visitante"], fila["marcador_top"],
+         *(fila[c] for c in imp.CAMPOS_AUDITADOS)))
+    conn.commit()
+
+
+def test_auditoria_de_transcripcion(conn):
+    _cargar_partidos(conn)
+    # Man City: igual salvo redondeo; Newcastle: 2 puntos de mas y otro marcador;
+    # Brentford: sin prediccion automatica.
+    _automatica(conn, "Man City", p_local=0.6894)
+    _automatica(conn, "Newcastle", p_local=0.606, marcador_top="2-1")
+    filas, _ = imp.leer_hoja(HOJA)
+    auditoria = imp.auditar_transcripcion(filas, conn)
+
+    assert auditoria["comparadas"] == 2
+    assert auditoria["sin_automatica"] == ["Brentford - Man United"]
+    assert auditoria["max_diferencia"] == pytest.approx(0.02)
+    assert len(auditoria["diferencias"]) == 2
+    assert all("Newcastle" in d for d in auditoria["diferencias"])
+    assert any("p_local" in d for d in auditoria["diferencias"])
+    assert any("marcador" in d for d in auditoria["diferencias"])
+    # Solo lectura: no cambia la tabla.
+    assert conn.execute("SELECT COUNT(*) FROM predicciones").fetchone()[0] == 2

@@ -4,6 +4,7 @@
     python scripts/importar_seguimiento.py
     python scripts/importar_seguimiento.py otra/ruta.csv
     python scripts/importar_seguimiento.py --bloques v1
+    python scripts/importar_seguimiento.py --auditar      (solo lectura)
 
 La hoja tiene dos bloques separados por una fila sin Local ni Visitante que
 dice "Nuevo Metodo" en alguna celda: lo anterior se importa con la version
@@ -22,6 +23,10 @@ Antes de importar se revisa la hoja (`leer_hoja`, que no toca la base):
   * filas con un formato desconocido se omiten con aviso.
 Si la hoja trae un resultado distinto del de la base, se avisa: en la
 evaluacion manda la base, y este script no la modifica.
+
+`--auditar` no importa nada: compara las filas del bloque v2 con las
+predicciones automaticas del mismo partido (`auditar_transcripcion`) y lista
+las probabilidades que difieren en mas de 1 punto o los marcadores distintos.
 
 Lo que la hoja NO tenia y por lo tanto queda vacio (no se inventa):
   * las cuotas del mercado en el momento de predecir;
@@ -69,10 +74,15 @@ PROBABILIDADES = {
     "Prob. Local -1.5 %": "p_local_menos_15",
     "Prob. marcador top %": "p_marcador_top",
 }
-OBLIGATORIAS = ("p_local", "p_empate", "p_visitante")
+# Columnas NOT NULL de la tabla `predicciones`.
+OBLIGATORIAS = ("lambda_local", "lambda_visitante", "p_local", "p_empate", "p_visitante")
 PREDICCION_1X2 = {"local": "Local", "1": "Local", "empate": "Empate", "x": "Empate",
                   "visitante": "Visitante", "2": "Visitante"}
 MARCADOR = re.compile(r"^\s*(\d+)\s*-\s*(\d+)\s*$")
+# Campos que se comparan en la auditoria de transcripcion y su tolerancia.
+CAMPOS_AUDITADOS = ("p_local", "p_empate", "p_visitante", "p_mas_15", "p_mas_25", "p_mas_35",
+                    "p_ambos_marcan", "p_local_menos_15")
+TOLERANCIA_AUDITORIA = 0.01
 
 
 class ErrorFormato(ValueError):
@@ -237,6 +247,54 @@ def _imprimir_avisos(avisos: dict) -> None:
         print(f"[!] Prediccion 1X2 que no es la mas probable: {incoherente}")
 
 
+def _buscar_partido(conn: sqlite3.Connection, fila: dict) -> tuple | None:
+    """(id, fecha, goles_local, goles_visitante) del partido de la fila en E0."""
+    return conn.execute(
+        """SELECT p.id, p.fecha, p.goles_local, p.goles_visitante FROM partidos p
+           JOIN equipos el ON el.id = p.equipo_local_id
+           JOIN equipos ev ON ev.id = p.equipo_visitante_id
+           WHERE p.temporada = ? AND p.liga = 'E0' AND el.nombre = ? AND ev.nombre = ?""",
+        (fila["temporada"], fila["local"], fila["visitante"])).fetchone()
+
+
+def auditar_transcripcion(filas: list[dict], conn: sqlite3.Connection,
+                          version: str = VERSION_V2) -> dict:
+    """Compara (solo lectura) las filas de la hoja de `version` con las
+    predicciones automaticas del mismo partido. Devuelve {"comparadas",
+    "max_diferencia", "diferencias", "sin_automatica"}: una diferencia es una
+    probabilidad que se aleja mas de 1 punto o un marcador top distinto."""
+    columnas = ", ".join(CAMPOS_AUDITADOS)
+    auditoria: dict = {"comparadas": 0, "max_diferencia": 0.0, "diferencias": [],
+                       "sin_automatica": []}
+    for fila in filas:
+        if fila["version"] != version:
+            continue
+        nombre = f"{fila['local']} - {fila['visitante']}"
+        encontrado = _buscar_partido(conn, fila)
+        automaticas = [] if encontrado is None else conn.execute(
+            f"""SELECT version_modelo, marcador_top, {columnas} FROM predicciones
+                WHERE partido_id = ? AND origen = 'automatico'""", (encontrado[0],)).fetchall()
+        if not automaticas:
+            auditoria["sin_automatica"].append(nombre)
+            continue
+        for version_auto, marcador, *probabilidades in automaticas:
+            auditoria["comparadas"] += 1
+            for campo, automatica in zip(CAMPOS_AUDITADOS, probabilidades):
+                if fila[campo] is None or automatica is None:
+                    continue
+                diferencia = abs(fila[campo] - automatica)
+                auditoria["max_diferencia"] = max(auditoria["max_diferencia"], diferencia)
+                if diferencia > TOLERANCIA_AUDITORIA:
+                    auditoria["diferencias"].append(
+                        f"{nombre} [{version_auto}]: {campo} hoja {fila[campo]:.1%} "
+                        f"y registro {automatica:.1%}")
+            if marcador != fila["marcador_top"]:
+                auditoria["diferencias"].append(
+                    f"{nombre} [{version_auto}]: marcador top hoja {fila['marcador_top']} "
+                    f"y registro {marcador}")
+    return auditoria
+
+
 def importar(ruta: Path, conn: sqlite3.Connection,
              bloques: tuple[str, ...] = ("v1", "v2")) -> dict:
     desconocidos = [b for b in bloques if b not in BLOQUES]
@@ -253,12 +311,7 @@ def importar(ruta: Path, conn: sqlite3.Connection,
     for fila in filas:
         if fila["version"] not in versiones:
             continue
-        encontrado = conn.execute(
-            """SELECT p.id, p.fecha, p.goles_local, p.goles_visitante FROM partidos p
-               JOIN equipos el ON el.id = p.equipo_local_id
-               JOIN equipos ev ON ev.id = p.equipo_visitante_id
-               WHERE p.temporada = ? AND p.liga = 'E0' AND el.nombre = ? AND ev.nombre = ?""",
-            (fila["temporada"], fila["local"], fila["visitante"])).fetchone()
+        encontrado = _buscar_partido(conn, fila)
         if encontrado is None:
             cuenta["sin_partido"] += 1
             print(f"[!] No encuentro en la base: {fila['local']} - {fila['visitante']}")
@@ -297,6 +350,8 @@ def main() -> None:
     parser.add_argument("ruta", nargs="?", type=Path, default=RUTA_POR_DEFECTO)
     parser.add_argument("--bloques", default="v1,v2",
                         help="bloques a importar, separados por comas (por defecto: v1,v2)")
+    parser.add_argument("--auditar", action="store_true",
+                        help="no importa: compara el bloque v2 con el registro automatico")
     args = parser.parse_args()
     bloques = tuple(b.strip() for b in args.bloques.split(",") if b.strip())
     if not bloques or any(b not in BLOQUES for b in bloques):
@@ -304,6 +359,21 @@ def main() -> None:
     if not args.ruta.exists():
         print(f"\nNo encuentro {args.ruta}.\n")
         sys.exit(1)
+    if args.auditar:
+        conn = sqlite3.connect(f"{DB_PATH.as_uri()}?mode=ro", uri=True)
+        filas, avisos = leer_hoja(args.ruta)
+        _imprimir_avisos(avisos)
+        auditoria = auditar_transcripcion(filas, conn)
+        conn.close()
+        print(f"\nAuditoria de transcripcion ({VERSION_V2} contra el registro automatico): "
+              f"{auditoria['comparadas']} comparaciones, diferencia maxima "
+              f"{auditoria['max_diferencia'] * 100:.2f} puntos.")
+        for diferencia in auditoria["diferencias"]:
+            print(f"[!] {diferencia}")
+        for nombre in auditoria["sin_automatica"]:
+            print(f"[!] Sin prediccion automatica en la base: {nombre}")
+        print(f"{len(auditoria['diferencias'])} diferencias de mas de 1 punto o de marcador.\n")
+        return
     conn = sqlite3.connect(DB_PATH)
     conn.execute("PRAGMA foreign_keys = ON;")
     cuenta = importar(args.ruta, conn, bloques)

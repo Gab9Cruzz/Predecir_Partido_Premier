@@ -87,8 +87,9 @@ versión) y nunca sobrescribe, así que el peor caso es una versión de más en
 
 ## D-03 — Versiones de la hoja manual en la base
 
-- Estado: **propuesta** (2026-12-05). Requiere autorización: escribe en la base
-  real.
+- Estado: **aprobada** (2026-12-05), opción recomendada: el usuario eligió
+  "Renombrar, sin v2", que vale como autorización explícita del `UPDATE` de
+  las 68 filas (en una transacción, con la copia de seguridad verificada).
 - Contexto (verificado en solo lectura): la base ya tiene 68 filas
   `hoja-manual` (el bloque anterior) y 30 automáticas `5a937c3…` que son los
   mismos partidos que el bloque "Nuevo Metodo" de la hoja. El usuario pide las

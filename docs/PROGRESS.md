@@ -7,18 +7,19 @@ Experimentos: [experimentos.md](experimentos.md).
 
 - **2026-12-05**: plan v2 redactado y **aprobado por el usuario**. El usuario
   entregó la hoja revisada; su análisis está en `PLAN_v2.md` §1.3 bis.
-- Decisiones abiertas, que se preguntan al llegar a su tarea (no antes): D-03 y
-  el resultado de Coventry–Hull (T-A2), D-04 (T-B1), D-02 (T-B2).
+- Decisiones abiertas, que se preguntan al llegar a su tarea (no antes): D-04
+  (T-B1), D-02 (T-B2). D-03 aprobada y Coventry–Hull resuelto (0-1, la base)
+  el 2026-12-05.
 - Rama `mejoras-fable`. T-00 hecha: documentos de planificación commiteados.
 - Suite inicial: `python -m pytest -q` → **130 passed in 32.78s** (ejecutado el
   2026-12-05).
 
 ## Siguiente paso
 
-T-A2: **detenida esperando al usuario**. Necesita: (1) el resultado correcto
-de Coventry–Hull del 28-ago, (2) la opción de D-03, (3) autorización explícita
-para escribir en la base y (4) que se corra `actualizar_resultados.py` (la
-sesión no tiene permiso para ejecutarlo).
+T-A3: contrafactual walk-forward de 2026/27 (solo lectura). Pendiente del
+usuario: correr `python BD_SQLITE/actualizar_resultados.py` (la sesión no
+tiene permiso; denegado dos veces). Al hacerlo, repetir `python predecir.py evaluar`
+(cierre de T-A2) y el contrafactual con los 27 partidos jugados del bloque v2.
 
 ## Bloqueos
 
@@ -38,7 +39,7 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 |---|---|---|
 | T-00 precondiciones y commit del plan | validado | `actualizar_resultados.py` sin correr (la ficha lo excluye; bloquea T-A2) |
 | T-A1 importador de la hoja | validado | 12 pruebas nuevas; hoja real: 68 v1 + 30 v2, 0 avisos |
-| T-A2 importación a la base real | pendiente | esperando: Coventry–Hull, D-03, autorización, `actualizar_resultados.py` |
+| T-A2 importación a la base real | parcialmente validado | escrituras hechas; `evaluar` solo con resultados E0 hasta 2026-11-23 |
 | T-A3 contrafactual 2026/27 | pendiente | |
 | T-A4 veredicto H1 | pendiente | |
 | T-B1 `evaluar --csv --desde` | pendiente | D-04 |
@@ -162,3 +163,54 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
     (`p_ambos_marcan`).
   - `python scripts/importar_seguimiento.py --bloques v3` →
     `error: --bloques acepta v1, v2 separados por comas` (sale antes de abrir la base).
+
+### 2026-12-05 — T-A2: respuestas del usuario (sin escrituras todavía)
+
+- Pregunta en la sesión con opciones y recomendación. Respuestas textuales:
+  - Coventry–Hull 28-ago: **"0-1, la base (Recommended)"**. El 1-0 de la hoja
+    nueva es un error de edición; no se escribe en `partidos`. Las cifras de
+    v1 se dan con la base.
+  - D-03: **"Renombrar, sin v2 (Recommended)"**. Vale como autorización
+    explícita del `UPDATE predicciones SET version_modelo = 'hoja-manual-v1'
+    WHERE version_modelo = 'hoja-manual'` (68 filas, en una transacción) y de
+    `python scripts/importar_seguimiento.py --bloques v1`.
+  - `actualizar_resultados.py`: **"Lo corro yo (Recommended)"**. T-A2 espera
+    su aviso antes de escribir.
+
+### 2026-12-06 — T-A2: importación a la base real
+
+- El usuario pidió hacer "todo lo necesario para proceder". Se volvió a intentar
+  `python BD_SQLITE/actualizar_resultados.py`: **denegado otra vez** por el
+  clasificador de permisos. No se buscó otra vía. Desviación de la ficha: se
+  escribió sin los resultados nuevos, porque el renombrado y la importación
+  de v1 no dependen de ellos; solo la evaluación queda incompleta.
+- Código: `auditar_transcripcion(filas, conn)` y `--auditar` (abre la base en
+  `mode=ro`) en `scripts/importar_seguimiento.py`; `_buscar_partido` extraído.
+  Revisión del diff: `lambda_local`/`lambda_visitante` son NOT NULL en la tabla,
+  así que el xG vacío pasa a ser error de formato (antes rompía el INSERT).
+  Pruebas nuevas: `test_auditoria_de_transcripcion`, `test_xg_vacio_es_error_de_formato`.
+- `python scripts/importar_seguimiento.py --auditar` →
+  `30 comparaciones, diferencia maxima 0.05 puntos.` /
+  `0 diferencias de mas de 1 punto o de marcador.`
+- Escritura autorizada (D-03), en una transacción con comprobación de 68 filas:
+  - ANTES: `5a937c3+sucio…` 20 (ids 79–98), `5a937c3…` 10 (ids 69–78),
+    `hoja-manual` 68 (ids 1–68).
+  - `UPDATE predicciones SET version_modelo = 'hoja-manual-v1' WHERE version_modelo = 'hoja-manual'`
+  - DESPUÉS: iguales, con `hoja-manual-v1` 68 (ids 1–68). Ids de las 30
+    automáticas idénticos antes y después.
+- `python scripts/importar_seguimiento.py --bloques v1` →
+  `[!] Resultado distinto, manda la base: Coventry - Hull (2026-08-29): la hoja dice 1-0 y la base 0-1`;
+  `Importadas 0 predicciones (68 ya estaban, 0 sin partido en la base).`
+  `pragma integrity_check` → `('ok',)`.
+- `python predecir.py evaluar` → `98 predicciones registradas; 78 con resultado, en 2 version(es)`:
+  - `hoja-manual-v1` (68): RPS 0.1996 [0.1722, 0.2291]; mercado 0.2010;
+    modelo − mercado −0.0014 [−0.0113, +0.0084].
+  - `5a937c3|…` (10, 21–23 nov): RPS 0.2383 [0.1639, 0.3279]; mercado 0.2447;
+    modelo − mercado −0.0064 [−0.0209, +0.0078].
+  - `5a937c3+sucio|…`: sin partidos con resultado en la base todavía.
+  - Reproduce exactamente la tabla de `PLAN_v2.md` §1.3. La diferencia con las
+    cifras del prompt (v1: 0.1941 con la hoja) es entera Coventry–Hull: la hoja
+    nueva dice 1-0 y la base 0-1; el usuario confirmó 0-1.
+- `python -m pytest -q` → `145 passed in 31.95s`; compileall → código 0.
+- Pendiente para cerrar T-A2: `evaluar` con los resultados de E0 posteriores
+  al 2026-11-23 (necesita `actualizar_resultados.py`).
