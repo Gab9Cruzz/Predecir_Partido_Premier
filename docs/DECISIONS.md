@@ -62,8 +62,8 @@ selección frente a los candidatos. El sesgo va en contra de los cambios.
 
 ## D-02 — `--all` registra por defecto
 
-- Estado: **propuesta** (2026-12-05). Requiere conformidad: cambia el contrato
-  de la CLI.
+- Estado: **aprobada** (2026-12-06): el usuario eligió "Registrar, salvo sucio
+  (Recommended)", la propuesta tal cual. Implementada en T-B2.
 - Contexto: el seguimiento manual se abandona; el registro automático solo
   sirve si no se olvida. Hoy `--all` (= `proximos --jornada`) no registra si no
   se pasa `--registrar`.

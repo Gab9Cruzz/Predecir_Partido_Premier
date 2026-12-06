@@ -7,8 +7,8 @@ Experimentos: [experimentos.md](experimentos.md).
 
 - **2026-12-05**: plan v2 redactado y **aprobado por el usuario**. El usuario
   entregó la hoja revisada; su análisis está en `PLAN_v2.md` §1.3 bis.
-- Decisiones abiertas, que se preguntan al llegar a su tarea (no antes): D-02
-  (T-B2). D-04 aprobada el 2026-12-06. D-03 aprobada y Coventry–Hull resuelto (0-1, la base)
+- Decisiones: D-01, D-02, D-03 y D-04 aprobadas; D-05 se redacta en T-D1 si
+  hay candidata. D-03 aprobada y Coventry–Hull resuelto (0-1, la base)
   el 2026-12-05.
 - Rama `mejoras-fable`. T-00 hecha: documentos de planificación commiteados.
 - Suite inicial: `python -m pytest -q` → **130 passed in 32.78s** (ejecutado el
@@ -16,8 +16,8 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-T-B2: aviso en `--all` de partidos sin registrar. Al llegar, preguntar al
-usuario por D-02 (opciones y recomendación) antes de implementar.
+T-B3: `evaluar` por configuración, por mes y con calibración de empates y
+goles. Después, resumen de la Fase B (§9) y esperar conformidad.
 
 ## Bloqueos
 
@@ -41,7 +41,7 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | T-A3 contrafactual 2026/27 | validado | bloque nuevo: 20 de 27 con resultado en la base (los 7 del 05-dic, en sensibilidad) |
 | T-A4 veredicto H1 | validado | fila 17 de `experimentos.md` |
 | T-B1 `evaluar --csv --desde` | validado | D-04 aprobada y migrada |
-| T-B2 aviso en `--all` | pendiente | D-02 |
+| T-B2 aviso en `--all` | validado | D-02 aprobada e implementada |
 | T-B3 `evaluar` por bloque y configuración | pendiente | |
 | T-C0 origen móvil + línea base | pendiente | |
 | T-C1 dos escalas de tiempo | pendiente | |
@@ -362,3 +362,35 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
   - `leer_hoja('resultados/hoja.csv')` → 30 filas,
     `{'separador': False, 'duplicados': 0, 'conflictos': [], 'formato': [], '1x2_incoherente': []}`;
     38 columnas en todas las filas; 20 con resultado.
+
+### 2026-12-06 — T-B2: aviso en `--all` y registro por defecto (D-02)
+
+- D-02: pregunta con opciones y recomendación; respuesta **"Registrar, salvo
+  sucio (Recommended)"**.
+- `futbol/registro.py`: `arbol_sucio()` (ahora también la usa
+  `version_modelo`), `decidir_registro(registrar, jornada, sucio)` y
+  `sin_registrar(conn, partidos, version)` (solo lectura; sin tabla, todos
+  faltan).
+- `predecir.py`: `--registrar` / `--no-registrar` en un grupo excluyente con
+  `registrar=None` por defecto. `--all` registra salvo `--no-registrar` o árbol
+  sucio (aviso). Cuando `--jornada` no registra, imprime
+  `AVISO: N de M partidos de esta fecha no estan registrados con la version actual. Usa --registrar.`
+  (consulta con `mode=ro`). `proximos` sin `--jornada`: sin cambios.
+- `README.md` §2: el comando de cada jornada pasa a `python predecir.py --all`
+  y se explica el registro por defecto (el contrato cambió; T-D2 revisará
+  §6–§7).
+- Pruebas nuevas en `tests/test_jornada.py`: `test_decidir_registro`,
+  `test_aviso_si_faltan_registros`, `test_sin_aviso_si_todo_registrado`,
+  `test_all_registra_por_defecto`, `test_no_registrar_lo_desactiva`,
+  `test_arbol_sucio_no_registra_por_defecto`,
+  `test_proximos_sin_jornada_no_cambia` (base temporal y liga sintética).
+  Primer intento: 6 errores por un fixture mal declarado en la propia prueba
+  (`capsys_salida` sin pedir); corregido.
+- Validación:
+  - `python -m pytest -q tests/test_jornada.py` → `12 passed in 5.83s`.
+  - compileall → código 0; `python -m pytest -q` → `165 passed in 23.76s`.
+  - Real, solo lectura: `python predecir.py --all --resumen --no-registrar` →
+    tabla de Everton–Fulham, Newcastle–Sunderland y Tottenham–Arsenal (06-dic) y
+    `AVISO: 3 de 3 partidos de esta fecha no estan registrados con la version actual. Usa --registrar.`
+    (están registrados con `5a937c3+sucio`; la versión actual es otra).
+    Predicciones antes y después: `(98, 98)`.

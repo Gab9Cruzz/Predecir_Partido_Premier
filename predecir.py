@@ -5,7 +5,7 @@ Uso rapido:
     python predecir.py equipos
     python predecir.py partido --local Arsenal --visitante Chelsea
     python predecir.py proximos
-    python predecir.py --all                    # toda la proxima fecha (jornada)
+    python predecir.py --all                    # toda la proxima fecha (jornada); la registra
     python predecir.py ratings
     python predecir.py backtest
     python predecir.py proximos --registrar     # guarda las predicciones
@@ -342,6 +342,10 @@ def cmd_proximos(args) -> None:
 
     modelo, partidos, ascendidos = _cargar_modelo(args)
     temporada_actual = _temporada_actual(partidos)
+    jornada = getattr(args, "jornada", False)
+    pedido = getattr(args, "registrar", None)
+    registrar, aviso_registro = registro.decidir_registro(
+        pedido, jornada, registro.arbol_sucio() if pedido is None and jornada else False)
 
     if getattr(args, "jornada", False):
         print(f"\nProxima fecha de Premier League: {len(proximos)} partidos, "
@@ -357,7 +361,7 @@ def cmd_proximos(args) -> None:
     avisos: list[str] = []
     incertidumbres: list = []
     conn = version = None
-    if args.registrar:
+    if registrar:
         conn = sqlite3.connect(bd_local.DB_PATH)
         registro.asegurar_tabla(conn)
         version = registro.version_modelo(modelo, CORRECCION_ASCENSO)
@@ -453,6 +457,18 @@ def cmd_proximos(args) -> None:
         print("\n  Registro de predicciones, version " + version)
         for clave, cantidad in estados.items():
             print(f"    {cantidad} {etiquetas[clave]}")
+
+    if jornada and not registrar:
+        # Solo lectura: avisa si faltan partidos por registrar con este modelo.
+        if aviso_registro:
+            print(f"\n  AVISO: {aviso_registro}")
+        version_actual = registro.version_modelo(modelo, CORRECCION_ASCENSO)
+        lectura = sqlite3.connect(f"{bd_local.DB_PATH.as_uri()}?mode=ro", uri=True)
+        faltan = registro.sin_registrar(lectura, proximos, version_actual)
+        lectura.close()
+        if faltan:
+            print(f"\n  AVISO: {len(faltan)} de {len(proximos)} partidos de esta fecha no estan "
+                  "registrados con la version actual. Usa --registrar.")
 
     print(f"\n  {con_cuotas} de {len(proximos)} partidos muestran la probabilidad de mercado")
     print("  directamente (fuente=mercado) -- el backtest mostro que predice mejor que")
@@ -646,9 +662,16 @@ def construir_parser() -> argparse.ArgumentParser:
         sub.add_parser("proximos", help="predice los proximos partidos de Premier League"))
     sp.add_argument("--detalle", action="store_true",
                     help="agrega los intervalos de incertidumbre de los parametros")
-    sp.add_argument("--registrar", action="store_true",
-                    help="guarda las predicciones en la base (tabla `predicciones`) "
-                         "para evaluarlas despues con el comando 'evaluar'")
+    registrar = sp.add_mutually_exclusive_group()
+    registrar.add_argument("--registrar", action="store_true",
+                           help="guarda las predicciones en la base (tabla `predicciones`) "
+                                "para evaluarlas despues con el comando 'evaluar'. Con "
+                                "--jornada/--all es lo que se hace por defecto, salvo con "
+                                "cambios sin commitear")
+    registrar.add_argument("--no-registrar", dest="registrar", action="store_false",
+                           help="con --jornada/--all: no guarda las predicciones")
+    # None = no se pidio nada: lo decide registro.decidir_registro (D-02).
+    sp.set_defaults(registrar=None)
     sp.add_argument("--jornada", action="store_true",
                     help="solo la proxima fecha (jornada) completa, con el detalle de "
                          "cada partido; atajo: predecir.py --all")

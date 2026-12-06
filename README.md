@@ -54,7 +54,7 @@ cuentas.
 
 ```bash
 python BD_SQLITE/actualizar_resultados.py   # 1. resultados recientes y calendario con cuotas
-python predecir.py --all --registrar        # 2. predice la próxima fecha y la guarda
+python predecir.py --all                    # 2. predice la próxima fecha y la guarda
 python predecir.py evaluar                  # 3. después: métricas en vivo contra el mercado
 ```
 
@@ -62,7 +62,14 @@ python predecir.py evaluar                  # 3. después: métricas en vivo con
 
 `python predecir.py --all` predice todos los partidos de la próxima fecha
 (jornada). Es un atajo de `proximos --jornada` y acepta las mismas opciones
-(`--registrar`, `--detalle`).
+(`--registrar`, `--no-registrar`, `--detalle`).
+
+**Registra por defecto** (decisión D-02 de `docs/DECISIONS.md`): `--all` guarda
+las predicciones salvo que se pase `--no-registrar`, o que el árbol de git
+tenga cambios sin commitear (versión `+sucio`, de desarrollo): en ese caso no
+registra y lo avisa; con `--registrar` explícito, sí. Cuando no registra,
+avisa si quedan partidos de la fecha sin registrar con la versión actual.
+`proximos` sin `--jornada` solo registra con `--registrar`, como antes.
 
 Después de la tabla resumen, imprime para cada partido el mismo detalle que
 `partido`: goles esperados, marcadores, otros mercados (doble oportunidad,
@@ -85,7 +92,7 @@ si los dos discrepan mucho. Sin cuotas, usa el modelo (`fuente=modelo`).
 
 ### Registro y evaluación en vivo
 
-`--registrar` guarda en la tabla `predicciones` lo que dijo el modelo de cada
+`--registrar` (o `--all` por defecto) guarda en la tabla `predicciones` lo que dijo el modelo de cada
 partido pendiente (goles esperados y todos los mercados), lo que decía el
 mercado en ese momento (cuotas y probabilidades implícitas) y la versión del
 modelo (commit de git + hiperparámetros). Una predicción registrada nunca se

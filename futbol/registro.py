@@ -95,12 +95,18 @@ def _git(*argumentos: str) -> str | None:
     return salida.stdout.strip()
 
 
+def arbol_sucio() -> bool:
+    """True si el arbol de git tiene cambios sin commitear en archivos
+    rastreados (la version del modelo llevaria '+sucio')."""
+    return bool(_git("status", "--porcelain", "--untracked-files=no"))
+
+
 def version_modelo(modelo: DixonColes,
                    correccion_ascenso: tuple[float, float] | None = None) -> str:
     """Identifica con que modelo se hizo una prediccion: commit de git
     (con '+sucio' si habia cambios sin commitear) mas los hiperparametros."""
     commit = _git("rev-parse", "--short", "HEAD") or "sin-git"
-    if commit != "sin-git" and _git("status", "--porcelain", "--untracked-files=no"):
+    if commit != "sin-git" and arbol_sucio():
         commit += "+sucio"
     partes = [commit]
     partes += [f"{k}={v}" for k, v in modelo.hiperparametros().items()]
@@ -163,6 +169,42 @@ def registrar(conn: sqlite3.Connection, partido: Partido, pred: Prediccion,
          partido.cuota_local, partido.cuota_empate, partido.cuota_visitante, *m,
          partido.cuota_mas_25, partido.cuota_menos_25))
     return "registrada" if cursor.rowcount else "ya_existia"
+
+
+def decidir_registro(registrar: bool | None, jornada: bool,
+                     sucio: bool) -> tuple[bool, str | None]:
+    """Si `proximos` registra las predicciones, y el aviso que lo explica (D-02).
+
+    `registrar` es True con --registrar, False con --no-registrar y None si no
+    se pidio nada. Con --jornada (atajo --all) se registra por defecto, salvo
+    que el arbol de git tenga cambios sin commitear: esa version ('+sucio') es
+    de desarrollo, no de produccion. Sin --jornada no cambia nada: solo
+    registra si se pide."""
+    if registrar is not None:
+        return registrar, None
+    if not jornada:
+        return False, None
+    if sucio:
+        return False, ("Hay cambios sin commitear (version '+sucio'): no se registra por "
+                       "defecto. Usa --registrar para registrar igual.")
+    return True, None
+
+
+def sin_registrar(conn: sqlite3.Connection, partidos: list[Partido],
+                  version: str) -> list[Partido]:
+    """Los partidos que no tienen prediccion registrada con `version`
+    (solo lectura)."""
+    hay_tabla = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                             "AND name = 'predicciones'").fetchone()
+    faltan = []
+    for partido in partidos:
+        partido_id = id_partido(conn, partido)
+        registrada = hay_tabla and partido_id is not None and conn.execute(
+            "SELECT 1 FROM predicciones WHERE partido_id = ? AND version_modelo = ?",
+            (partido_id, version)).fetchone()
+        if not registrada:
+            faltan.append(partido)
+    return faltan
 
 
 # ------------------------------------------------------------------ evaluacion
