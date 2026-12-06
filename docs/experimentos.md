@@ -55,6 +55,7 @@ probabilidades 1X2 juntas.
 | 17 | Seguimiento en vivo 2026/27: ¿por qué subió el RPS? (veredicto sobre H1, sin cambiar el modelo) | 27 (bloque nuevo) | 0.2407 registrado / 0.2437 mercado | final − base: +0.0060 [+0.0000, +0.0124] (27); +0.0064 [−0.0002, +0.0140] (20, solo base) | — | — | **diagnóstico** | Sobre todo muestra: el mercado subió lo mismo que el modelo (+0.043 contra +0.041). Efecto del modelo pequeño y al límite (~+0.006); transcripción: 0 |
 | 18 | **Línea base de origen móvil** (D-01): configuración actual, Premier 2018/19–2025/26 | 3.040 | 0.2015 (reajuste 7) / 0.2021 (reajuste 28) | referencia de la Fase C; contra el mercado pre-partido +0.0049 [+0.0031, +0.0068], contra el cierre +0.0061 [+0.0041, +0.0082] | — | 0.0063 | referencia | Cada experimento de la Fase C se compara con esta fila; sesgo de selección a su favor en S ≤ 2022/23 (R8) |
 | 19 | Dos escalas de tiempo: nivel de liga y ventaja local con `xi_nivel` ∈ {0.004, 0.008, 0.016} × ridge ∈ {1, 10, 100} (origen móvil) | 3.040 | 0.2015 (reajuste 7) / 0.2021 (reajuste 28) | procedimiento − actual: +0.0000 [−0.0000, +0.0001] (7); +0.0000 [+0.0000, +0.0000] (28) | — | 0.0064 | **rechazado** | El procedimiento elige `actual` en 7 de 8 temporadas (en las 8 con reajuste 28). Adaptar el nivel más rápido empeora el pasado, como en 3 y 5. Código en `rechazado/exp19-dos-escalas` |
+| 20 | **Ponderación temporal mixta**: `peso_corto` ∈ {0.1, 0.25, 0.5} × `xi_corto` ∈ {0.006, 0.012, 0.025} (origen móvil) | 3.040 | 0.2009 (reajuste 7) / 0.2018 (reajuste 28) | procedimiento − actual: −0.0006 [−0.0010, −0.0002] (7); −0.0003 [−0.0006, +0.0000] (28) | — | 0.0091 | **aceptado** | Mejora en los dos subtotales (2018/19–2022/23 −0.0005, 2023/24–2025/26 −0.0007). Para 2026/27 elegiría `peso_corto` 0.5 y `xi_corto` 0.006, en el borde de la rejilla. Sube el ECE 1X2 (0.0063 → 0.0091) |
 
 ## Línea base en detalle (fila 1)
 
@@ -665,3 +666,68 @@ Gradiente analítico comprobado contra diferencias finitas. A diferencia de 3 y
   antes de cada temporada: no es una mejora utilizable. Más `xi_nivel` empeora
   en todos los tramos; el ridge entre 1 y 10 casi no cambia nada (la suma de
   pesos de la etapa 2 es de miles de partidos).
+
+### Ponderación temporal mixta (fila 20, T-C2) — aceptado
+
+Hipótesis: una parte del peso con memoria corta sigue la forma dentro de la
+temporada sin perder la memoria larga. Peso de cada partido:
+`w·exp(−xi_corto·d) + (1 − w)·exp(−xi·d)`, con `w = peso_corto` y `xi` = 0.0018.
+La verosimilitud y el gradiente son los de siempre (los pesos no dependen de
+θ); `_ajustar_covarianza` sigue usando el umbral `peso > 0.05`, ahora sobre el
+peso combinado.
+
+`python scripts/origen_movil.py --experimento peso-mixto --candidato actual: --candidato w0.1_xc0.006:peso_corto=0.1,xi_corto=0.006 …`
+(los 9 de la rejilla), con `--refit 28` (cribado, 11.2 min) y `--refit 7`
+(confirmación, 27.5 min), 4 procesos.
+
+| temporada | n | RPS proc. (7) | RPS actual (7) | elegido (7) | elegido (28) | mercado pre | cierre |
+|---|---|---|---|---|---|---|---|
+| 2018/19 | 380 | 0.1865 | 0.1865 | w0.5_xc0.025 | w0.25_xc0.006 | 0.1852 | 0.1847 |
+| 2019/20 | 380 | 0.1993 | 0.1993 | w0.5_xc0.025 | w0.25_xc0.006 | 0.1988 | 0.1985 |
+| 2020/21 | 380 | 0.2171 | 0.2175 | w0.5_xc0.025 | w0.25_xc0.006 | 0.2139 | 0.2113 |
+| 2021/22 | 380 | 0.1925 | 0.1921 | w0.5_xc0.006 | w0.5_xc0.006 | 0.1887 | 0.1889 |
+| 2022/23 | 380 | 0.2065 | 0.2088 | w0.5_xc0.006 | w0.25_xc0.006 | 0.1992 | 0.1974 |
+| 2023/24 | 380 | 0.1887 | 0.1882 | w0.5_xc0.006 | w0.5_xc0.006 | 0.1832 | 0.1801 |
+| 2024/25 | 380 | 0.2042 | 0.2056 | w0.5_xc0.006 | w0.5_xc0.006 | 0.1975 | 0.1962 |
+| 2025/26 | 380 | 0.2127 | 0.2139 | w0.5_xc0.006 | w0.5_xc0.006 | 0.2060 | 0.2057 |
+| **agregado** | 3.040 | **0.2009** | 0.2015 | | | 0.1966 | 0.1954 |
+
+- Procedimiento − actual (reajuste 7): **−0.0006 [−0.0010, −0.0002]**;
+  subtotal 2018/19–2022/23 −0.0005 [−0.0009, −0.0000]; 2023/24–2025/26
+  −0.0007 [−0.0014, −0.0000]. Con reajuste 28 (cribado): −0.0003
+  [−0.0006, +0.0000]; subtotales −0.0001 y −0.0005.
+- Contra el mercado (7): pre-partido +0.0044 [+0.0027, +0.0061]; cierre
+  +0.0056 [+0.0037, +0.0075]. La brecha con el mercado baja de +0.0049 a
+  +0.0044, pero sigue ahí.
+- ECE del procedimiento (7): 1X2 0.0091, +2.5 0.0155, ambos marcan 0.0183
+  (actual: 0.0063, 0.0189, 0.0206). Empeora la calibración 1X2 y mejora la de
+  goles.
+- Configuración que se elegiría para 2026/27: `peso_corto` = 0.5,
+  `xi_corto` = 0.006 (semivida ≈ 116 días).
+- RPS medio de cada candidato por tramo (reajuste 7):
+
+  | candidato | 2002/03–2017/18 | 2018/19–2025/26 | 2023/24–2025/26 |
+  |---|---|---|---|
+  | actual | 0.19578 | 0.20151 | 0.20259 |
+  | w0.1_xc0.006 | 0.19575 | 0.20139 | 0.20246 |
+  | w0.1_xc0.012 | 0.19575 | 0.20141 | 0.20247 |
+  | w0.1_xc0.025 | 0.19575 | 0.20144 | 0.20251 |
+  | w0.25_xc0.006 | 0.19571 | 0.20120 | 0.20225 |
+  | w0.25_xc0.012 | 0.19571 | 0.20124 | 0.20227 |
+  | w0.25_xc0.025 | 0.19572 | 0.20132 | 0.20236 |
+  | w0.5_xc0.006 | 0.19570 | 0.20086 | 0.20188 |
+  | w0.5_xc0.012 | 0.19570 | 0.20090 | 0.20185 |
+  | w0.5_xc0.025 | 0.19568 | 0.20105 | 0.20202 |
+
+- Decisión: **aceptado** por D-01 (el IC queda entero por debajo de cero con
+  la confirmación). Los nueve candidatos mejoran a la configuración actual en
+  todos los tramos, y más cuanto mayor es `peso_corto`. La opción queda en el
+  código, **inactiva por defecto** (`peso_corto` = 0); qué configuración se
+  registra en vivo se decide en T-D1 (D-05).
+- Observaciones, sin actuar sobre ellas: la elección cae en el borde de la
+  rejilla (`peso_corto` máximo y `xi_corto` mínimo), así que la rejilla no
+  acota el óptimo; ampliarla ahora sería elegir mirando la evaluación. Con
+  `peso_corto` = 0.5 y `xi_corto` = 0.006 el peso de un partido de hace un
+  año es 0.06 + 0.26 ≈ 0.32 (0.52 en la configuración actual): la memoria
+  efectiva se acorta, algo cercano a subir `xi`, que es lo que explora T-C5
+  (se ejecuta porque T-C2 se aceptó).

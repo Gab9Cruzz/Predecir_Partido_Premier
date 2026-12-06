@@ -285,6 +285,17 @@ def _objetivo_y_gradiente(theta: np.ndarray, problema: _Problema) -> tuple[float
     return float(objetivo), grad
 
 
+def _pesos_temporales(dias: np.ndarray, xi: float, peso_corto: float = 0.0,
+                      xi_corto: float | None = None) -> np.ndarray:
+    """Peso de cada partido segun su antiguedad en dias:
+    w * exp(-xi_corto * d) + (1 - w) * exp(-xi * d), con w = peso_corto.
+    Con w = 0 es el decaimiento de siempre."""
+    largo = np.exp(-xi * dias)
+    if peso_corto == 0.0:
+        return largo
+    return peso_corto * np.exp(-xi_corto * dias) + (1.0 - peso_corto) * largo
+
+
 def _matriz_bivariada(lh: float, la: float, covarianza: float, max_goles: int) -> np.ndarray:
     """Matriz de marcadores del Poisson bivariado con covarianza `covarianza`.
 
@@ -329,7 +340,9 @@ class DixonColes:
                  regularizacion: float = REGULARIZACION_POR_DEFECTO,
                  max_goles: int = MAX_GOLES,
                  regularizacion_estilo: float | None = REGULARIZACION_ESTILO_POR_DEFECTO,
-                 poisson_bivariado: bool = True):
+                 poisson_bivariado: bool = True,
+                 peso_corto: float = 0.0,
+                 xi_corto: float | None = None):
         """regularizacion_estilo: si se pasa, `regularizacion` penaliza solo la
         fuerza del equipo (ataque + defensa) y este valor su estilo (ataque -
         defensa). Con el mismo valor en los dos equivale al L2 de siempre sobre
@@ -339,7 +352,21 @@ class DixonColes:
         siguen un Poisson bivariado con covarianza constante (estimada despues
         del ajuste principal, con las lambdas ya fijas) en lugar de la
         correccion tau de Dixon-Coles. Las medias de goles no cambian; si los
-        marcadores, que quedan algo correlacionados (Karlis y Ntzoufras, 2003)."""
+        marcadores, que quedan algo correlacionados (Karlis y Ntzoufras, 2003).
+
+        peso_corto, xi_corto: ponderacion temporal mixta. El peso de cada
+        partido pasa a ser peso_corto * exp(-xi_corto * dias) + (1 - peso_corto)
+        * exp(-xi * dias): una parte de memoria corta para seguir la forma
+        dentro de la temporada sin perder la larga. Con peso_corto = 0 (por
+        defecto) es el modelo de siempre; si es mayor, xi_corto debe ser
+        mayor que xi."""
+        if not 0.0 <= peso_corto <= 1.0:
+            raise ValueError(f"peso_corto ({peso_corto}) debe estar entre 0 y 1.")
+        if peso_corto > 0.0 and (xi_corto is None or xi_corto <= xi):
+            raise ValueError(f"Con peso_corto > 0, xi_corto ({xi_corto}) debe ser "
+                             f"mayor que xi ({xi}).")
+        self.peso_corto = peso_corto
+        self.xi_corto = xi_corto
         self.poisson_bivariado = poisson_bivariado
         self.covarianza = 0.0
         self.xi = xi
@@ -406,7 +433,8 @@ class DixonColes:
 
         dias = np.array([(self.fecha_referencia - p.fecha).days for p in jugados],
                         dtype=float)
-        peso = np.exp(-self.xi * np.maximum(dias, 0.0))
+        peso = _pesos_temporales(np.maximum(dias, 0.0), self.xi, self.peso_corto,
+                                 self.xi_corto)
 
         self.partidos_por_equipo = {}
         for p in jugados:
@@ -711,9 +739,12 @@ class DixonColes:
         """Lo que define a este modelo (para registrar con que version se predijo)."""
         # Siempre se listan las opciones de estructura: el valor por defecto
         # cambio entre versiones del modelo y la version tiene que decir cual es.
-        return {"xi": self.xi, "reg": self.regularizacion,
-                "reg_estilo": self.regularizacion_estilo,
-                "poisson_bivariado": self.poisson_bivariado}
+        hiper = {"xi": self.xi, "reg": self.regularizacion,
+                 "reg_estilo": self.regularizacion_estilo,
+                 "poisson_bivariado": self.poisson_bivariado}
+        if self.peso_corto > 0.0:          # solo si esta activa
+            hiper.update(peso_corto=self.peso_corto, xi_corto=self.xi_corto)
+        return hiper
 
     def resumen(self) -> str:
         semivida = np.log(2) / self.xi if self.xi > 0 else float("inf")

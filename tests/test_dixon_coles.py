@@ -9,6 +9,7 @@ from futbol.modelo.dixon_coles import (
     DixonColes,
     _matriz_bivariada,
     _objetivo_y_gradiente,
+    _pesos_temporales,
     _Problema,
 )
 
@@ -266,3 +267,70 @@ def test_el_modelo_base_conserva_el_comportamiento_original(partidos_sinteticos)
     independiente = np.outer(*(np.exp(-l) * l ** np.arange(11) / np.cumprod([1, *range(1, 11)])
                                for l in (pred.goles_esperados_local, pred.goles_esperados_visitante)))
     assert not np.allclose(pred.matriz[:2, :2] / pred.matriz.sum(), independiente[:2, :2])
+
+
+# --------------------------------------------- ponderacion temporal mixta (T-C2)
+
+def _probs(modelo):
+    return np.array([modelo.predecir(local, visita, liga=liga, estricto=True).probs
+                     for local, visita, liga in [("Sup0", "Sup3", "E0"), ("Inf1", "Inf4", "E1"),
+                                                 ("Sup2", "Sup5", None)]])
+
+
+def test_peso_mixto_con_w_cero_es_el_modelo_actual(partidos_sinteticos):
+    actual = DixonColes().ajustar(partidos_sinteticos)
+    mixto = DixonColes(peso_corto=0.0, xi_corto=0.012).ajustar(partidos_sinteticos)
+    np.testing.assert_allclose(_probs(mixto), _probs(actual), rtol=0, atol=1e-12)
+    assert mixto.hiperparametros() == actual.hiperparametros()
+    # Activo, si cambia el modelo y su configuracion registrada.
+    activo = DixonColes(peso_corto=0.5, xi_corto=0.012).ajustar(partidos_sinteticos)
+    assert activo.convergio
+    assert np.max(np.abs(_probs(activo) - _probs(actual))) > 1e-4
+    assert activo.hiperparametros()["peso_corto"] == 0.5
+
+
+@pytest.mark.parametrize("w", [0.0, 0.1, 0.5, 1.0])
+def test_peso_mixto_con_xi_iguales_es_el_modelo_actual(w):
+    # El constructor no admite xi_corto == xi con w > 0 (no aporta nada);
+    # se comprueba sobre la funcion de pesos que usa el ajuste.
+    dias = np.array([0.0, 1.0, 30.0, 400.0, 2000.0])
+    np.testing.assert_allclose(_pesos_temporales(dias, 0.0018, w, 0.0018),
+                               np.exp(-0.0018 * dias), rtol=1e-14, atol=0)
+
+
+@pytest.mark.parametrize("w, xi_corto", [(0.1, 0.006), (0.5, 0.025), (1.0, 0.012)])
+def test_gradiente_con_pesos_mixtos_coincide_con_diferencias_finitas(partidos_sinteticos, w,
+                                                                    xi_corto):
+    problema = _datos_del_objetivo(partidos_sinteticos)
+    dias = -np.log(problema.peso) / 0.0018
+    problema.peso = _pesos_temporales(dias, 0.0018, w, xi_corto)
+    n, n_ligas = problema.n, problema.n_ligas
+    rng = np.random.default_rng(3)
+    theta = np.concatenate([
+        rng.normal(0, 0.3, n), rng.normal(0, 0.3, n), [0.22], [-0.08],
+        rng.normal(0.15, 0.05, n_ligas),
+    ])
+    _, analitico = _objetivo_y_gradiente(theta, problema)
+
+    h = 1e-6
+    numerico = np.empty_like(theta)
+    for k in range(theta.size):
+        paso = np.zeros_like(theta)
+        paso[k] = h
+        numerico[k] = (_objetivo_y_gradiente(theta + paso, problema)[0]
+                       - _objetivo_y_gradiente(theta - paso, problema)[0]) / (2 * h)
+
+    np.testing.assert_allclose(analitico, numerico, rtol=1e-5, atol=1e-5)
+
+
+def test_xi_corto_invalido_falla():
+    with pytest.raises(ValueError, match="xi_corto"):
+        DixonColes(xi=0.0018, peso_corto=0.25)
+    with pytest.raises(ValueError, match="xi_corto"):
+        DixonColes(xi=0.0018, peso_corto=0.25, xi_corto=0.001)
+    with pytest.raises(ValueError, match="xi_corto"):
+        DixonColes(xi=0.0018, peso_corto=0.25, xi_corto=0.0018)
+    with pytest.raises(ValueError, match="peso_corto"):
+        DixonColes(peso_corto=1.5, xi_corto=0.012)
+    with pytest.raises(ValueError, match="peso_corto"):
+        DixonColes(peso_corto=-0.1, xi_corto=0.012)

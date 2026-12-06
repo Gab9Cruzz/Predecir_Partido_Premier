@@ -45,7 +45,7 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | T-B3 `evaluar` por bloque y configuración | validado | |
 | T-C0 origen móvil + línea base | validado | fila 18 |
 | T-C1 dos escalas de tiempo | validado (rechazado por D-01) | fila 19; código en `rechazado/exp19-dos-escalas` |
-| T-C2 ponderación mixta | pendiente | |
+| T-C2 ponderación mixta | validado (aceptado por D-01) | fila 20; opción inactiva por defecto |
 | T-C3 empate reciente | pendiente | condicional |
 | T-C4 descanso | pendiente | |
 | T-C5 reajuste de xi y regularización | pendiente | condicional |
@@ -481,3 +481,25 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
   `rechazado/exp19-dos-escalas` (dc72d93); en `mejoras-fable` nunca entró, así
   que no hubo nada que revertir. Fila 19 y sección en `docs/experimentos.md`.
 - Suite en `mejoras-fable` tras volver: `176 passed in 24.31s`.
+
+### 2026-12-06 — T-C2: ponderación temporal mixta (aceptado)
+
+- `futbol/modelo/dixon_coles.py`: `_pesos_temporales(dias, xi, peso_corto,
+  xi_corto)`; parámetros `peso_corto = 0.0` y `xi_corto = None`; `ValueError`
+  si `peso_corto` ∉ [0, 1] o si `peso_corto > 0` y `xi_corto` ≤ `xi` (o falta);
+  `hiperparametros()` solo los lista si `peso_corto > 0`.
+- Pruebas nuevas: `test_peso_mixto_con_w_cero_es_el_modelo_actual`,
+  `test_peso_mixto_con_xi_iguales_es_el_modelo_actual` (sobre la función de
+  pesos, 4 casos: el constructor no admite `xi_corto == xi` con `w > 0`),
+  `test_gradiente_con_pesos_mixtos_coincide_con_diferencias_finitas` (3
+  casos), `test_xi_corto_invalido_falla` → `tests/test_dixon_coles.py`:
+  `35 passed in 4.97s`; compileall → código 0; suite → `185 passed in 23.64s`.
+- Cribado `--refit 28 --procesos 4` (11.2 min): procedimiento − actual
+  −0.0003 [−0.0006, +0.0000]; "sin diferencia demostrable".
+- Confirmación `--refit 7 --procesos 4` (27.5 min): RPS 0.2009 contra 0.2015;
+  procedimiento − actual −0.0006 [−0.0010, −0.0002]; subtotales −0.0005
+  [−0.0009, −0.0000] y −0.0007 [−0.0014, −0.0000]; ECE 1X2 0.0091, +2.5
+  0.0155, ambos 0.0183. Veredicto del script: "MEJORA (el intervalo queda
+  entero por debajo de cero)". Para 2026/27: `peso_corto` 0.5, `xi_corto` 0.006.
+- Decisión (D-01): **aceptado**. Código y fila 20 en el mismo commit. T-C5 pasa
+  a ejecutarse (su condición es que T-C1 o T-C2 se acepten).
