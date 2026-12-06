@@ -138,3 +138,57 @@ def test_reparto_de_temporadas_del_protocolo():
                                | evaluacion.temporadas_del_protocolo("holdout", disponibles))
     with pytest.raises(ValueError):
         evaluacion.temporadas_del_protocolo("todo", disponibles)
+
+
+def test_calibracion_de_empates_con_ic():
+    # 200 partidos con empate predicho del 25% y 80 empates reales (40%).
+    filas = [_fila(k, (0.45, 0.25, 0.30), (1, 1) if k < 80 else (2, 0)) for k in range(200)]
+    e = evaluacion.calibracion_empates(filas)
+    assert e["n"] == 200
+    assert e["predicho"] == pytest.approx(0.25) and e["real"] == pytest.approx(0.40)
+    media, lo, hi = e["diferencia"]
+    assert media == pytest.approx(0.15) and 0 < lo < 0.15 < hi
+    assert e["z"] == pytest.approx(30 / np.sqrt(200 * 0.25 * 0.75))
+    # Bien calibrado: sin sesgo y z ~ 0.
+    filas = [_fila(k, (0.45, 0.25, 0.30), (1, 1) if k < 50 else (2, 0)) for k in range(200)]
+    e = evaluacion.calibracion_empates(filas)
+    assert e["diferencia"][0] == pytest.approx(0.0, abs=1e-12) and e["z"] == pytest.approx(0.0, abs=1e-9)
+    assert "Calibracion de empates" in evaluacion.informe(filas)
+
+
+def test_calibracion_de_goles_totales():
+    # xG 1.5 + 1.1 = 2.6 por partido; la mitad termina 2-1 y la otra 1-0.
+    filas = [_fila(k, (0.45, 0.25, 0.30), (2, 1) if k % 2 else (1, 0)) for k in range(100)]
+    g = evaluacion.calibracion_goles(filas)
+    assert g["esperados"] == pytest.approx(2.6) and g["reales"] == pytest.approx(2.0)
+    assert g["diferencia"][0] == pytest.approx(-0.6) and g["diferencia"][2] < 0
+    assert g["lineas"]["+1.5"] == {"n": 100, "predicho": pytest.approx(0.75), "real": pytest.approx(0.5)}
+    assert g["lineas"]["+2.5"]["real"] == pytest.approx(0.5)
+    assert g["lineas"]["+3.5"]["real"] == pytest.approx(0.0)
+    # Una probabilidad sin anotar (hoja manual) no cuenta en su linea.
+    filas[0]["p_mas_25"] = None
+    assert evaluacion.calibracion_goles(filas)["lineas"]["+2.5"]["n"] == 99
+    texto = evaluacion.informe(filas)
+    assert "Goles totales" in texto and "+3.5  goles" in texto
+
+
+def test_bloques_por_mes():
+    detalle = _detalle(n=60)
+    for k, fila in enumerate(detalle):
+        fila["fecha"] = date(2026, 11 if k < 40 else 12, 1 + k % 28)
+    for fila in detalle[:10]:
+        fila.update(m_local=None, m_empate=None, m_visitante=None)
+    bloques = evaluacion.por_mes(detalle)
+    assert [(b["mes"], b["n"], b["n_mercado"]) for b in bloques] == [("2026-11", 40, 30),
+                                                                    ("2026-12", 20, 20)]
+    noviembre = detalle[:40]
+    P = np.array([[f["p_local"], f["p_empate"], f["p_visitante"]] for f in noviembre])
+    R = evaluacion._reales(noviembre)
+    assert bloques[0]["RPS_modelo"] == pytest.approx(evaluacion.rps_por_partido(P, R).mean())
+    # La diferencia es solo sobre los partidos con cuota.
+    M = np.array([[f["m_local"], f["m_empate"], f["m_visitante"]] for f in noviembre[10:]])
+    esperada = (evaluacion.rps_por_partido(P[10:], R[10:])
+                - evaluacion.rps_por_partido(M, R[10:])).mean()
+    assert bloques[0]["diferencia"][0] == pytest.approx(esperada)
+    texto = evaluacion.texto_por_mes(detalle)
+    assert "2026-11" in texto and "(30 con cuota)" in texto and "2026-12" in texto

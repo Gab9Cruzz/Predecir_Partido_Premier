@@ -284,3 +284,27 @@ def test_ida_y_vuelta_con_el_importador(conn, modelo, tmp_path):
     assert [(f["local"], f["goles_local"]) for f in filas] == [("Sup0", 2), ("Sup2", None)]
     registrada = conn.execute("SELECT p_local FROM predicciones ORDER BY id").fetchone()[0]
     assert filas[0]["p_local"] == pytest.approx(registrada, abs=0.0005)
+
+
+def test_configuracion_ignora_commit_y_sucio():
+    limpia = "5a937c3|xi=0.0018|reg=0.5|ascenso=-0.043/-0.063"
+    sucia = "5a937c3+sucio|xi=0.0018|reg=0.5|ascenso=-0.043/-0.063"
+    otra = "b344238|xi=0.0018|reg=0.5|ascenso=-0.043/-0.063"
+    assert registro.configuracion(limpia) == registro.configuracion(sucia) == \
+        registro.configuracion(otra) == "xi=0.0018|reg=0.5|ascenso=-0.043/-0.063"
+    assert registro.configuracion("hoja-manual-v1") == "hoja-manual-v1"
+    assert registro.configuracion("abc|xi=1") != registro.configuracion("abc|xi=2")
+
+    def fila(dia, local, datos_hasta):
+        return {"fecha": date(2026, 11, dia), "local": local, "visitante": "B",
+                "datos_hasta": datos_hasta}
+    juntas = registro.detalle_por_configuracion({
+        sucia: [fila(28, "C", "2026-11-27"), fila(21, "A", "2026-11-21")],
+        limpia: [fila(21, "A", "2026-11-20"), fila(22, "D", "2026-11-21")],
+        "hoja-manual-v1": [fila(1, "E", "2026-10-31")],
+    })
+    assert set(juntas) == {registro.configuracion(limpia), "hoja-manual-v1"}
+    nuevas = juntas[registro.configuracion(limpia)]
+    # Un partido repetido con dos commits cuenta una vez: la primera prediccion.
+    assert [(f["local"], f["datos_hasta"]) for f in nuevas] == [
+        ("A", "2026-11-20"), ("D", "2026-11-21"), ("C", "2026-11-27")]

@@ -16,8 +16,8 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-T-B3: `evaluar` por configuración, por mes y con calibración de empates y
-goles. Después, resumen de la Fase B (§9) y esperar conformidad.
+**Fin de la Fase B: entregado el resumen de §9 y esperando la conformidad del
+usuario.** No empezar la Fase C (T-C0) sin ella.
 
 ## Bloqueos
 
@@ -42,7 +42,7 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | T-A4 veredicto H1 | validado | fila 17 de `experimentos.md` |
 | T-B1 `evaluar --csv --desde` | validado | D-04 aprobada y migrada |
 | T-B2 aviso en `--all` | validado | D-02 aprobada e implementada |
-| T-B3 `evaluar` por bloque y configuración | pendiente | |
+| T-B3 `evaluar` por bloque y configuración | validado | |
 | T-C0 origen móvil + línea base | pendiente | |
 | T-C1 dos escalas de tiempo | pendiente | |
 | T-C2 ponderación mixta | pendiente | |
@@ -394,3 +394,38 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
     `AVISO: 3 de 3 partidos de esta fecha no estan registrados con la version actual. Usa --registrar.`
     (están registrados con `5a937c3+sucio`; la versión actual es otra).
     Predicciones antes y después: `(98, 98)`.
+
+### 2026-12-06 — T-B3: `evaluar` por configuración, por mes y calibración
+
+- `futbol/evaluacion.py`: `calibracion_empates` (predicho, real, IC de
+  real − predicho, z = Σ(y − p)/√Σp(1 − p)), `calibracion_goles` (esperados,
+  reales, IC de real − esperado; +1.5/+2.5/+3.5 predicho contra real, sin
+  contar probabilidades vacías), `por_mes` y `texto_por_mes`. `resumir` añade
+  `calibracion["empates"]` y `calibracion["goles totales"]`; `informe` añade
+  líneas al final, sin tocar las existentes.
+- `futbol/registro.py`: `configuracion(version)` (lo que sigue al primer `|`)
+  y `detalle_por_configuracion` (un partido repetido con dos commits de la misma
+  configuración cuenta una vez: la primera predicción).
+- `predecir.py evaluar`: tras las secciones por versión, una por configuración
+  (informe completo si junta ≥ 2 versiones) con la tabla por mes.
+- Pruebas nuevas: `test_calibracion_de_empates_con_ic`,
+  `test_calibracion_de_goles_totales`, `test_bloques_por_mes` (en
+  `tests/test_evaluacion.py`) y `test_configuracion_ignora_commit_y_sucio` (en
+  `tests/test_registro.py`). Las de `informe` existentes, sin cambios.
+- Validación:
+  - `python -m pytest -q tests/test_evaluacion.py` (antes de las pruebas
+    nuevas, con el código nuevo) → `12 passed`; con las nuevas, junto a
+    `tests/test_registro.py` → `31 passed in 6.51s`.
+  - compileall → código 0; `python -m pytest -q` → `169 passed in 27.14s`.
+  - Real (`python predecir.py evaluar`, solo lectura):
+    - `hoja-manual-v1`: `Calibracion de empates: predicho 24.0%, real 30.9%   real - predicho +0.0686  IC95 [-0.0367, +0.1779]   z +1.33`;
+      `Goles totales: esperados 2.909, reales 2.779   real - esperado -0.1299  IC95 [-0.5752, +0.3291]`;
+      +1.5 78.8/72.1, +2.5 55.3/47.1, +3.5 33.3/32.4 (68 partidos).
+    - Configuración `xi=0.0018|reg=0.5|…` (junta `5a937c3` y `5a937c3+sucio`,
+      20 partidos): empates 23.7% / 30.0%, +0.0629 [−0.1362, +0.2677], z +0.66;
+      goles 2.807 / 3.150, +0.3427 [−0.2982, +0.9532]; +1.5 76.8/90.0,
+      +2.5 53.1/60.0, +3.5 31.0/50.0. Por mes: 2026-11, n 20, modelo 0.2463,
+      mercado 0.2476, −0.0013 [−0.0217, +0.0174].
+    - `hoja-manual-v1` por mes: 2026-08 n 8 +0.0164 [−0.0127, +0.0438];
+      2026-09 n 29 −0.0136 [−0.0282, −0.0006]; 2026-10 n 21 +0.0078
+      [−0.0103, +0.0263]; (2026-11 en la salida completa).

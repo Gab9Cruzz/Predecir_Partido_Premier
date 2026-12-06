@@ -542,6 +542,25 @@ def cmd_evaluar(args) -> None:
         if len(detalle) < 100:
             print(f"\n  Ojo: {len(detalle)} partidos es muy poco. Mira los intervalos de "
                   "confianza: casi\n  cualquier diferencia cabe dentro del ruido.")
+
+    # Por configuracion: la version sin commit ni '+sucio' (mismo modelo).
+    versiones_por_config: dict[str, list[str]] = {}
+    for version in por_version:
+        versiones_por_config.setdefault(registro.configuracion(version), []).append(version)
+    for config, detalle in registro.detalle_por_configuracion(por_version).items():
+        versiones = versiones_por_config[config]
+        print()
+        print(BARRA)
+        titulo = f"Configuracion: {config}"
+        if len(versiones) > 1:
+            print(evaluacion.informe(detalle, titulo=titulo))
+            print(f"\n  Junta {len(versiones)} versiones: {', '.join(versiones)}")
+        else:
+            print(titulo)
+            print("-" * len(titulo))
+            print(f"{len(detalle)} partidos; una sola version: el informe es el de arriba.")
+        print("\n  Por mes del partido:")
+        print(evaluacion.texto_por_mes(detalle))
     print()
 
 

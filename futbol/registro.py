@@ -263,6 +263,28 @@ def detalle_por_version(conn: sqlite3.Connection,
 
 
 
+def configuracion(version: str) -> str:
+    """La version sin el commit ni el '+sucio': lo que sigue al primer '|'.
+    Dos versiones con la misma configuracion son el mismo modelo con otro
+    commit. Una version sin '|' (la hoja manual) es su propia configuracion."""
+    return version.split("|", 1)[1] if "|" in version else version
+
+
+def detalle_por_configuracion(por_version: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    """Junta el detalle de las versiones con la misma configuracion. Si un
+    partido quedo registrado con dos commits de la misma configuracion, se
+    conserva la primera prediccion (la de datos mas antiguos)."""
+    salida: dict[str, dict[tuple, dict]] = {}
+    for version, detalle in por_version.items():
+        filas = salida.setdefault(configuracion(version), {})
+        for fila in detalle:
+            clave = (str(fila["fecha"]), fila["local"], fila["visitante"])
+            if clave not in filas or fila["datos_hasta"] < filas[clave]["datos_hasta"]:
+                filas[clave] = fila
+    return {config: sorted(filas.values(), key=lambda f: (str(f["fecha"]), f["local"]))
+            for config, filas in salida.items()}
+
+
 # ------------------------------------------------------------------- la hoja
 
 # Las 29 columnas de la hoja manual (datos/seguimiento_predicciones.csv), con

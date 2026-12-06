@@ -325,6 +325,8 @@ def resumir(detalle: list[dict]) -> dict:
         "esperados_visitante": float(_columna(detalle, "xg_visitante").mean()),
         "reales_visitante": float(_columna(detalle, "goles_visitante").mean()),
     }
+    resumen["calibracion"]["empates"] = calibracion_empates(detalle)
+    resumen["calibracion"]["goles totales"] = calibracion_goles(detalle)
     return resumen
 
 
@@ -344,6 +346,67 @@ def comparar(detalle: list[dict], base: list[dict]) -> dict:
     for nombre, funcion in METRICAS.items():
         salida[nombre] = ic_bootstrap(funcion(P_nuevo, R) - funcion(P_base, R))
     return salida
+
+
+def calibracion_empates(detalle: list[dict]) -> dict:
+    """Empate predicho contra real: medias, diferencia real - predicho con IC
+    bootstrap (por partido) y z aproximada = sum(y - p) / sqrt(sum p(1 - p))."""
+    p = _columna(detalle, "p_empate")
+    y = _reales(detalle)[:, 1]
+    varianza = float((p * (1 - p)).sum())
+    return {"n": len(detalle), "predicho": float(p.mean()), "real": float(y.mean()),
+            "diferencia": ic_bootstrap(y - p),
+            "z": float((y - p).sum() / np.sqrt(varianza)) if varianza > 0 else float("nan")}
+
+
+def calibracion_goles(detalle: list[dict]) -> dict:
+    """Goles totales esperados contra reales (diferencia real - esperado con
+    IC bootstrap) y +1.5 / +2.5 / +3.5 predicho contra real."""
+    goles = _columna(detalle, "goles_local") + _columna(detalle, "goles_visitante")
+    esperados = _columna(detalle, "xg_local") + _columna(detalle, "xg_visitante")
+    lineas = {}
+    for linea, columna in ((1.5, "p_mas_15"), (2.5, "p_mas_25"), (3.5, "p_mas_35")):
+        p = _columna(detalle, columna)
+        valido = ~np.isnan(p)
+        if valido.any():
+            lineas[f"+{linea}"] = {"n": int(valido.sum()), "predicho": float(p[valido].mean()),
+                                   "real": float((goles[valido] > linea).mean())}
+    return {"n": len(detalle), "esperados": float(esperados.mean()), "reales": float(goles.mean()),
+            "diferencia": ic_bootstrap(goles - esperados), "lineas": lineas}
+
+
+def por_mes(detalle: list[dict]) -> list[dict]:
+    """RPS del modelo y del mercado pre-partido por mes del partido; la
+    diferencia (con IC) solo sobre los partidos con cuota."""
+    meses: dict[str, list[dict]] = {}
+    for fila in detalle:
+        meses.setdefault(str(fila["fecha"])[:7], []).append(fila)
+    salida = []
+    for mes in sorted(meses):
+        filas = meses[mes]
+        P, M, R = _trio(filas, "p"), _trio(filas, "m"), _reales(filas)
+        rps_modelo = rps_por_partido(P, R)
+        con = ~np.isnan(M).any(axis=1)
+        bloque = {"mes": mes, "n": len(filas), "RPS_modelo": float(rps_modelo.mean()),
+                  "n_mercado": int(con.sum()), "RPS_mercado": None, "diferencia": None}
+        if con.any():
+            rps_mercado = rps_por_partido(M[con], R[con])
+            bloque["RPS_mercado"] = float(rps_mercado.mean())
+            bloque["diferencia"] = ic_bootstrap(rps_modelo[con] - rps_mercado)
+        salida.append(bloque)
+    return salida
+
+
+def texto_por_mes(detalle: list[dict]) -> str:
+    """Tabla compacta de `por_mes`, lista para imprimir."""
+    lineas = [f"  {'mes':<9}{'n':>5}{'RPS modelo':>12}{'RPS mercado':>13}   modelo - mercado (IC95)"]
+    for b in por_mes(detalle):
+        mercado = f"{b['RPS_mercado']:>13.4f}" if b["RPS_mercado"] is not None else f"{'-':>13}"
+        dif = _ic(b["diferencia"]) if b["diferencia"] is not None else "sin cuotas"
+        if b["diferencia"] is not None and b["n_mercado"] < b["n"]:
+            dif += f"  ({b['n_mercado']} con cuota)"
+        lineas.append(f"  {b['mes']:<9}{b['n']:>5}{b['RPS_modelo']:>12.4f}{mercado}   {dif}")
+    return "\n".join(lineas)
 
 
 # ------------------------------------------------------------------------ texto
@@ -425,6 +488,16 @@ def informe(detalle: list[dict], base: list[dict] | None = None,
     lineas += ["", f"Goles por partido: esperados {g['esperados']:.3f}, reales {g['reales']:.3f}"
                    f"   (local {g['esperados_local']:.3f} vs {g['reales_local']:.3f};"
                    f" visitante {g['esperados_visitante']:.3f} vs {g['reales_visitante']:.3f})"]
+
+    e = cal["empates"]
+    lineas += ["", f"Calibracion de empates: predicho {e['predicho']:.1%}, real {e['real']:.1%}"
+                   f"   real - predicho {_ic(e['diferencia'])}   z {e['z']:+.2f}"]
+    gt = cal["goles totales"]
+    lineas.append(f"Goles totales: esperados {gt['esperados']:.3f}, reales {gt['reales']:.3f}"
+                  f"   real - esperado {_ic(gt['diferencia'])}")
+    for nombre, linea in gt["lineas"].items():
+        lineas.append(f"    {nombre:<5} goles: predicho {linea['predicho']:.1%}, real {linea['real']:.1%}"
+                      f"  ({linea['n']} partidos)")
 
     if base is not None:
         c = comparar(detalle, base)
