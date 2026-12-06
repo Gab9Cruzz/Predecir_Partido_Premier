@@ -16,10 +16,13 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-T-A3: contrafactual walk-forward de 2026/27 (solo lectura). Pendiente del
-usuario: correr `python BD_SQLITE/actualizar_resultados.py` (la sesión no
-tiene permiso; denegado dos veces). Al hacerlo, repetir `python predecir.py evaluar`
-(cierre de T-A2) y el contrafactual con los 27 partidos jugados del bloque v2.
+**Bloqueado por datos.** El usuario tiene que correr
+`python BD_SQLITE/actualizar_resultados.py` (la sesión no tiene permiso; se
+denegó dos veces). Después: repetir `python predecir.py evaluar` (cierre de
+T-A2) y `python scripts/contrafactual_2026.py --procesos 4` (cierre de T-A3)
+con los 27 partidos jugados del bloque nuevo, y escribir T-A4 con esas cifras.
+T-A4 no se escribe con 10 partidos: la regla "Modelo" se cumpliría en 10 y
+podría no cumplirse en 27.
 
 ## Bloqueos
 
@@ -40,8 +43,8 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | T-00 precondiciones y commit del plan | validado | `actualizar_resultados.py` sin correr (la ficha lo excluye; bloquea T-A2) |
 | T-A1 importador de la hoja | validado | 12 pruebas nuevas; hoja real: 68 v1 + 30 v2, 0 avisos |
 | T-A2 importación a la base real | parcialmente validado | escrituras hechas; `evaluar` solo con resultados E0 hasta 2026-11-23 |
-| T-A3 contrafactual 2026/27 | pendiente | |
-| T-A4 veredicto H1 | pendiente | |
+| T-A3 contrafactual 2026/27 | parcialmente validado | corre sobre la base; bloque nuevo con 10 de 27 partidos jugados |
+| T-A4 veredicto H1 | pendiente | espera los resultados posteriores al 2026-11-23 |
 | T-B1 `evaluar --csv --desde` | pendiente | D-04 |
 | T-B2 aviso en `--all` | pendiente | D-02 |
 | T-B3 `evaluar` por bloque y configuración | pendiente | |
@@ -214,3 +217,52 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 - `python -m pytest -q` → `145 passed in 31.95s`; compileall → código 0.
 - Pendiente para cerrar T-A2: `evaluar` con los resultados de E0 posteriores
   al 2026-11-23 (necesita `actualizar_resultados.py`).
+
+### 2026-12-06 — T-A3: contrafactual walk-forward de 2026/27
+
+- `scripts/contrafactual_2026.py` (solo lectura: `bd_local` hace SELECT y las
+  predicciones se leen con `mode=ro`). Funciones puras `calcular_corte` y
+  `contrafactual`; reutiliza `backtest._fila_detalle`. Ascendidos: mapa sobre
+  jugados + próximos (pertenecer a la liga es un hecho de calendario), con la
+  temporada del partido. Regenera también los partidos registrados sin
+  resultado, para la comparación con lo registrado.
+- `tests/test_contrafactual.py`: `test_calcular_corte`,
+  `test_el_corte_excluye_el_dia_del_partido_y_posteriores`,
+  `test_un_corte_posterior_al_partido_falla`, `test_misma_entrada_misma_salida`
+  → `4 passed in 7.71s`.
+- `python -m pytest -q` → `149 passed in 22.40s`; compileall → código 0.
+- `python scripts/contrafactual_2026.py --procesos 4` → 50 s de pared;
+  `130 partidos de 2026/2027 a regenerar (110 jugados), 37 cortes distintos; ascendidos: Coventry, Hull, Ipswich`.
+  Salida completa en el scratchpad de la sesión; resumen:
+
+| conjunto | n | RPS base | RPS final | final − base | mercado pre | final − mercado | base − mercado | cierre |
+|---|---|---|---|---|---|---|---|---|
+| bloque nuevo | 10 | 0.2276 | 0.2378 | +0.0103 [+0.0002, +0.0216] | 0.2447 | −0.0068 [−0.0213, +0.0077] | −0.0171 [−0.0364, +0.0023] | 0.2460 |
+| hoja (v1 + nuevo) | 78 | 0.2028 | 0.2042 | +0.0014 [−0.0023, +0.0051] | 0.2066 | −0.0024 [−0.0110, +0.0061] | −0.0038 [−0.0130, +0.0051] | 0.2050 |
+| temporada 2026/27 | 110 | 0.2078 | 0.2101 | +0.0023 [−0.0007, +0.0056] | 0.2094 | +0.0007 [−0.0069, +0.0082] | −0.0016 [−0.0095, +0.0063] | 0.2088 |
+
+  - Diferencia media absoluta 1X2 base/final: 1.37 / 1.55 / 1.49 puntos
+    (máximas 4.83 / 6.43 / 6.46).
+  - L/E/V predicho (base | final) y real: bloque nuevo 46.2/24.0/29.8 |
+    46.7/22.9/30.4 vs 60.0/30.0/10.0; hoja 45.3/24.3/30.4 | 46.2/22.8/31.1 vs
+    42.3/30.8/26.9; temporada 43.6/24.5/31.9 | 44.2/23.0/32.7 vs 43.6/27.3/29.1.
+  - Goles esperados (base | final) y reales: 2.82 | 2.84 vs 3.00; 2.86 | 2.88
+    vs 2.81; 2.85 | 2.87 vs 2.75.
+  - Peores 7 del bloque nuevo (modelo final): RPS medio modelo 0.2865,
+    mercado 0.2923 (Hull 2-0 Brighton 0.561/0.584; Chelsea 1-4 Leeds
+    0.397/0.432; …).
+- Coincidencia con lo registrado:
+  - Automáticas contra final: 30 filas, diferencia máxima **0.33 puntos**,
+    0 fuera de tolerancia. Cumple el criterio.
+  - `hoja-manual-v1` contra base: 68 filas, diferencia máxima 3.46 puntos,
+    33 fuera de tolerancia (lista completa en la salida del script). Casi
+    todas son de +2.5/+3.5: el +2.5 regenerado es siempre ≤ al registrado
+    (media −1.11 puntos, mín. −3.46, máx. +0.00; +3.5: −1.08). En 1X2: media
+    0.48 puntos, máx. 3.04, 4 filas > 1 punto. RPS 1X2 registrado 0.1996
+    contra regenerado 0.1991: diferencia −0.0005 [−0.0012, +0.0002].
+    Causa probable (S4/R9): v1 lo produjo el código de `main` (antes de esta
+    rama; `futbol/modelo/dixon_coles.py` cambió en +367/−105 líneas) sobre la
+    ingesta anterior (`43e50a9`); `CONFIG_BASE` reproduce su 1X2 pero no la
+    cola de goles. No afecta a las conclusiones 1X2.
+- Parcial: el bloque nuevo tiene 10 partidos jugados en la base, no 27. Hay
+  que repetirlo tras `actualizar_resultados.py`.
