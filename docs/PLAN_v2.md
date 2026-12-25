@@ -668,7 +668,7 @@ Reglas comunes a T-C1…T-C5:
   - Suite completa; ejecución real de la línea base.
 - Criterio de terminado: las cuatro pruebas pasan; la suite pasa; la fila de
   línea base existe con RPS por temporada y tiempos medidos.
-- Estado: pendiente
+- Estado: validado (fila 18)
 
 ### T-C1: Dos escalas de tiempo (H3) — fuerzas con `xi`, nivel y ventaja con `xi_nivel`
 - Objetivo: que `mu` y la ventaja local sigan los cambios recientes sin hacer
@@ -717,7 +717,7 @@ Reglas comunes a T-C1…T-C5:
 - Criterio de terminado: las cuatro pruebas pasan; la suite pasa; la fila está
   en `docs/experimentos.md` con la decisión aplicada según D-01 (y, si se
   rechaza, el código archivado en `rechazado/exp19-dos-escalas` y revertido).
-- Estado: pendiente
+- Estado: validado (rechazado, fila 19)
 
 ### T-C2: Ponderación temporal mixta
 - Objetivo: seguir cambios de forma dentro de la temporada sin perder la
@@ -743,7 +743,7 @@ Reglas comunes a T-C1…T-C5:
   `test_xi_corto_invalido_falla`; suite; corrida de origen móvil.
 - Criterio de terminado: igual que T-C1 (rama `rechazado/exp20-peso-mixto` si
   se rechaza).
-- Estado: pendiente
+- Estado: validado (aceptado, fila 20)
 
 ### T-C3: Empate reciente (H2) — diagonal inflada con θ ponderado en el tiempo (condicional)
 - Condición para ejecutarla (se decide y se documenta **antes** de escribir
@@ -774,7 +774,7 @@ Reglas comunes a T-C1…T-C5:
   (datos sintéticos con empates inflados → θ̂ > 0); suite; origen móvil.
 - Criterio de terminado: la condición está documentada con su tabla; si se
   ejecuta, igual que T-C1 (`rechazado/exp21-empate-reciente`).
-- Estado: pendiente
+- Estado: no ejecutada por condición (fila 21)
 
 ### T-C4: Descanso entre partidos de liga
 - Objetivo: medir si los días de descanso explican algo de los goles.
@@ -811,7 +811,7 @@ Reglas comunes a T-C1…T-C5:
   `test_gradiente_con_descanso_coincide_con_diferencias_finitas` (< 1e-5);
   `test_sin_descanso_el_modelo_no_cambia` (tol 1e-12); suite; origen móvil.
 - Criterio de terminado: igual que T-C1 (`rechazado/exp22-descanso`).
-- Estado: pendiente
+- Estado: validado (rechazado, fila 22)
 
 ### T-C5: Reajuste de `xi` y de la regularización (condicional)
 - Condición: solo si T-C1 o T-C2 se aceptaron. Si no, "no ejecutada por
@@ -851,7 +851,7 @@ externos.
   `test_evaluar_compara_configuraciones_en_partidos_comunes`; suite.
 - Criterio de terminado: pruebas y suite pasan; D-05 aprobada o la tarea
   reducida a "configuración actual confirmada".
-- Estado: pendiente
+- Estado: validado
 
 ### T-D2: README §6–§7
 - Objetivo: dejar el README con los números reales.
@@ -862,7 +862,7 @@ externos.
 - Validación: cada cifra del README aparece en `docs/experimentos.md` o en una
   salida registrada en `docs/PROGRESS.md`.
 - Criterio de terminado: la comprobación anterior da 0 cifras sin fuente.
-- Estado: pendiente
+- Estado: validado
 
 ### T-D3: Auditoría final independiente
 - Objetivo: revisión de Nivel 3 por alguien que no vio la implementación.

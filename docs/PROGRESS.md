@@ -16,8 +16,7 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-T-D1: congelar la candidata y registrarla en paralelo (D-05 aprobada el
-2026-12-25).
+T-D3: auditoría final independiente.
 
 ## Bloqueos
 
@@ -49,8 +48,8 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | T-C3 empate reciente | no ejecutada por condición | fila 21: sesgo positivo en 3 de 7, IC agrupado cruza el 0 |
 | T-C4 descanso | validado (rechazado por D-01) | fila 22; código en `rechazado/exp22-descanso` |
 | T-C5 reajuste de xi y regularización | validado (sin cambios) | fila 23: no mejora a T-C2 |
-| T-D1 congelar y registrar en paralelo | pendiente | D-05 |
-| T-D2 README §6–§7 | pendiente | |
+| T-D1 congelar y registrar en paralelo | validado | D-05 aprobada; candidata registrada desde el 26-dic |
+| T-D2 README §6–§7 | validado | |
 | T-D3 auditoría final | pendiente | |
 
 ## Registro
@@ -550,3 +549,32 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 - Decisión: sin cambios. Candidata de la Fase C: `peso_corto` 0.5, `xi_corto`
   0.006. Conformidad del usuario para seguir con la Fase D y con D-05: "Todo
   aprobado" (2026-12-25).
+
+### 2026-12-25 — T-D1: configuraciones congeladas y registro en paralelo
+
+- `datos/configuraciones.json` (`actual` y `candidata`), congelado en `c190788`.
+  `registro.cargar_configuraciones`; en `predecir.py`, `_versiones_congeladas`,
+  `_registrar_congelada` y `_comparar_congeladas`. La tabla de `proximos` sigue
+  saliendo del modelo actual. Lo del modelo mostrado se confirma antes de
+  ajustar la candidata: si esta falla, no se pierde.
+- 7 pruebas nuevas en `tests/test_jornada.py`; su fixture se aísla del archivo
+  real de configuraciones, sin cambiar ninguna aserción anterior. Suite en dos
+  mitades: `78 passed` + `114 passed` = 192.
+- Copia de seguridad `BD_SQLITE/futbol_predicciones.backup-2026-12-25.db`:
+  `('ok',)`, 113 predicciones, 24666 partidos.
+- Escritura autorizada: 10 filas de la candidata para el 26 y 27 de diciembre,
+  versión `c190788|…|peso_corto=0.5|xi_corto=0.006|…`; 113 → 123, las 113
+  anteriores idénticas, integridad `('ok',)`. Se usó un script temporal que
+  llama a `_registrar_congelada` solo con la candidata: `--all` habría repetido
+  también la actual, porque el commit cambió.
+
+### 2026-12-25 — T-D2: README
+
+- Actualizados §2 (registro doble, `--csv`, `hoja-manual-v1`), §4, §5, §6 y §7.
+- `evaluar` sobre una copia de la base (123 − 10 = 113 predicciones, 103 con
+  resultado hasta el 2026-12-21):
+  - `hoja-manual-v1`, 68 partidos: RPS 0.1996, mercado 0.2010, diferencia
+    −0.0014 [−0.0113, +0.0084].
+  - Registro automático (configuración actual), 35 partidos: RPS 0.2314,
+    mercado 0.2319, diferencia −0.0006 [−0.0137, +0.0113]; azar 0.2206;
+    empates predichos 23.4%, reales 34.3%.

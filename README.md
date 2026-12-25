@@ -71,6 +71,12 @@ registra y lo avisa; con `--registrar` explícito, sí. Cuando no registra,
 avisa si quedan partidos de la fecha sin registrar con la versión actual.
 `proximos` sin `--jornada` solo registra con `--registrar`, como antes.
 
+**Registra dos configuraciones** (D-05): la actual, que es la que se muestra, y
+la candidata congelada en `datos/configuraciones.json`. `evaluar` las compara
+en los partidos que tienen las dos y avisa mientras sean menos de 100. No hay
+que cambiar ese archivo a mitad de temporada: cada cambio empieza la cuenta de
+cero.
+
 Después de la tabla resumen, imprime para cada partido el mismo detalle que
 `partido`: goles esperados, marcadores, otros mercados (doble oportunidad,
 más/menos goles, ambos marcan, hándicap) y, si hay cuotas, la comparación
@@ -102,10 +108,15 @@ sobrescribe, y no se registran partidos ya jugados ni de fecha pasada.
 modelo, RPS / LogLoss / Brier contra el mercado con intervalo de confianza, y
 la calibración. `--version` filtra una sola.
 
-Las 68 predicciones de 2026/27 que se anotaron a mano
-(`datos/seguimiento_predicciones.csv`) están importadas como versión
-`hoja-manual`. Si la base se reconstruye desde cero, se vuelven a importar con
-`python scripts/importar_seguimiento.py` (no duplica nada).
+`evaluar --csv hoja.csv --desde AAAA-MM-DD` exporta además las predicciones con
+las columnas de la hoja de seguimiento.
+
+Las 68 predicciones de 2026/27 que se anotaron a mano (primer bloque de
+`datos/seguimiento_predicciones.csv`) están importadas como versión
+`hoja-manual-v1`. Si la base se reconstruye desde cero, se vuelven a importar
+con `python scripts/importar_seguimiento.py --bloques v1` (no duplica nada). El
+segundo bloque de la hoja repite predicciones que ya estaban registradas y no
+se importa (D-03).
 
 ### Un partido suelto
 
@@ -156,8 +167,9 @@ python predecir.py backtest --protocolo dev --comparar resultados/base_dev.csv
 
 El hold-out (2023/24 a 2025/26) **ya se evaluó**, una sola vez
 ([docs/holdout_final.md](docs/holdout_final.md)). Volver a usarlo para decidir
-cambios lo contamina: una mejora futura se confirma con la temporada en vivo
-(`predecir.py evaluar`).
+cambios lo contamina. Las variantes nuevas se comparan con el protocolo de
+origen móvil (`scripts/origen_movil.py`, ver §6) y se confirman con la
+temporada en vivo (`predecir.py evaluar`).
 
 ---
 
@@ -216,13 +228,18 @@ scripts/
   estimar_ascenso.py            reestima la corrección de ascendidos sobre desarrollo
   analizar_postproceso.py       calibración y mezcla con el mercado sobre un backtest
   evaluacion_final.py           evaluación del hold-out (ya hecha; tiene candado)
-datos/seguimiento_predicciones.csv   las 68 predicciones anotadas a mano en 2026/27
+  origen_movil.py               protocolo de origen móvil para comparar variantes (D-01)
+  contrafactual_2026.py         qué habría dicho cada configuración en 2026/27
+datos/seguimiento_predicciones.csv   hoja manual de 2026/27 (68 + 30 predicciones)
+datos/configuraciones.json      configuraciones congeladas que se registran en paralelo
 tests/                          pytest, sin red ni base real
 docs/
   experimentos.md               línea base y resultado de cada experimento
   holdout_final.md              informe de la evaluación final
   datos.md                      origen y limitaciones de los datos
-  plan.md                       plan de mejoras por fases y decisiones tomadas
+  plan.md                       primer plan de mejoras (cerrado)
+  PLAN_v2.md, PROGRESS.md       segundo plan y registro de lo ejecutado
+  DECISIONS.md                  decisiones de protocolo, esquema y CLI (D-01 a D-05)
 ```
 
 Como biblioteca:
@@ -277,7 +294,8 @@ backtest.
 
 Se probaron y **no** quedaron: ventaja local variable por temporada o por
 equipo, nivel de goles dinámico, ρ dependiente de las λ, diagonal inflada,
-binomial negativa, tiros como segunda señal, calibración post-hoc y mezcla con
+binomial negativa, tiros como segunda señal, dos escalas de tiempo, descanso
+entre partidos, calibración post-hoc y mezcla con
 el mercado. Los números están en [docs/experimentos.md](docs/experimentos.md).
 
 El **modelo base** original (L2 de 2.0 sobre ataque y defensa por separado,
@@ -322,9 +340,42 @@ distancia del hold-out es +0.0086 [+0.0054, +0.0118].*
   empates (22,4% contra 24,5%), tanto el modelo base como el final.
 - **Mezclar el modelo con el mercado no ayuda**: el peso óptimo del modelo es
   ≈ 0.14 en desarrollo y ≈ 0.07 en el hold-out (≈ 0 contra la cuota de cierre).
-- **En vivo (68 partidos de 2026/27) la muestra es demasiado corta**: RPS 0.1996
-  del modelo contra 0.2010 del mercado, con un intervalo de la diferencia de
-  −0.011 a +0.008.
+
+### Después del hold-out: origen móvil y candidata
+
+Los cambios posteriores se miden con otro protocolo (D-01): para cada temporada
+de 2018/19 a 2025/26, la variante se elige solo con las temporadas anteriores.
+Son 3.040 partidos, con reajuste cada 7 días. Incluye las temporadas del
+hold-out, que ya se habían mirado, así que **no es una prueba limpia**.
+
+| variante | RPS | diferencia con la actual | decisión |
+|---|---|---|---|
+| configuración actual | 0.2015 | referencia | sigue por defecto |
+| dos escalas de tiempo | 0.2015 | +0.0000 [−0.0000, +0.0001] | rechazada |
+| **ponderación temporal mixta** | **0.2009** | **−0.0006 [−0.0010, −0.0002]** | candidata |
+| descanso entre partidos de liga | 0.2015 | +0.0000 [+0.0000, +0.0000] | rechazada |
+| mixta, reajustando `xi` y fuerza | 0.2010 | −0.0005 [−0.0009, −0.0001] | no mejora a la mixta |
+| mercado pre-partido | 0.1966 | | |
+
+- **La candidata** da la mitad del peso a una memoria corta (semivida ≈ 116
+  días). La diferencia es pequeña, no se confirma con reajuste cada 28 días
+  (−0.0003 [−0.0006, +0.0000]) y empeora la calibración 1X2 (ECE de 0.0063 a
+  0.0091). Por eso no es el modelo por defecto: se registra en paralelo.
+- **Tampoco le gana al mercado**: queda a +0.0044 [+0.0027, +0.0061] de la cuota
+  pre-partido.
+- **La prueba limpia es 2026/27 en vivo**, con la candidata congelada desde el
+  2026-12-25 y al menos 100 partidos comunes antes de decidir.
+
+### En vivo, 2026/27 (resultados hasta el 21 de diciembre de 2026)
+
+| predicciones | partidos | RPS modelo | RPS mercado | modelo − mercado |
+|---|---|---|---|---|
+| hoja manual (agosto a noviembre) | 68 | 0.1996 | 0.2010 | −0.0014 [−0.0113, +0.0084] |
+| registro automático (desde el 21 de noviembre) | 35 | 0.2314 | 0.2319 | −0.0006 [−0.0137, +0.0113] |
+
+La muestra es demasiado corta para concluir nada. En los 35 partidos del
+registro automático el modelo queda peor que el azar (0.2206), y el mercado
+también.
 
 Detalle: [docs/experimentos.md](docs/experimentos.md) y
 [docs/holdout_final.md](docs/holdout_final.md).
@@ -345,8 +396,8 @@ nada y el clima. El mercado sí lo ve, y por eso gana. Mejorar la forma
 funcional solo con resultados y tiros no cerró la brecha: lo que falta es
 información.
 
-**La brecha con el mercado no es estable:** +0.003 en 22 temporadas, +0.007 en
-las tres últimas.
+**La brecha con el mercado no es estable:** +0.003 en las 22 temporadas de
+desarrollo, +0.007 en las tres del hold-out.
 
 **Equipos con pocos partidos:** un recién ascendido tiene el rating muy
 encogido hacia la media, a propósito; el programa lo marca con `*`. Con
