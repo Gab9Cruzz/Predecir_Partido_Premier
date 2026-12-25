@@ -26,7 +26,7 @@ import dataclasses
 import json
 import sqlite3
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import numpy as np
@@ -326,6 +326,35 @@ def cmd_ratings(args) -> None:
     print("  * = pocos partidos, rating encogido hacia la media\n")
 
 
+def _versiones_congeladas() -> dict[str, tuple[str, dict]]:
+    """nombre -> (version, argumentos) de cada configuracion congelada (D-05)."""
+    return {nombre: (registro.version_modelo(DixonColes(**config), CORRECCION_ASCENSO), config)
+            for nombre, config in registro.cargar_configuraciones().items()}
+
+
+def _registrar_congelada(conn: sqlite3.Connection, config: dict, version: str,
+                         proximos: list, partidos: list, ascendidos: dict[str, set[str]],
+                         ahora: datetime) -> dict[str, int]:
+    """Ajusta una configuracion congelada y registra sus predicciones. No
+    muestra nada: devuelve cuantos partidos quedaron en cada estado."""
+    modelo = DixonColes(**config)
+    modelo.ajustar(partidos)
+    temporada = _temporada_actual(partidos)
+    estados: dict[str, int] = {}
+    for p in proximos:
+        try:
+            pred = modelo.predecir(p.local, p.visitante, liga=LIGA_PREDICCION,
+                                   ajuste_local=_ajuste_ascenso(p.local, temporada, ascendidos),
+                                   ajuste_visitante=_ajuste_ascenso(p.visitante, temporada,
+                                                                    ascendidos))
+        except KeyError:
+            continue    # sin historico: la tabla de `proximos` ya lo avisa
+        estado = registro.registrar(conn, p, pred, version,
+                                    "mercado" if p.tiene_cuotas else "modelo", ahora=ahora)
+        estados[estado] = estados.get(estado, 0) + 1
+    return estados
+
+
 def cmd_proximos(args) -> None:
     proximos = bd_local.cargar_proximos()
     if getattr(args, "jornada", False):
@@ -365,6 +394,7 @@ def cmd_proximos(args) -> None:
         conn = sqlite3.connect(bd_local.DB_PATH)
         registro.asegurar_tabla(conn)
         version = registro.version_modelo(modelo, CORRECCION_ASCENSO)
+    ahora = datetime.now().replace(microsecond=0)
     estados: dict[str, int] = {}
 
     sin_historico: list[str] = []
@@ -403,7 +433,7 @@ def cmd_proximos(args) -> None:
             fuente = "modelo"
 
         if conn is not None:
-            estado = registro.registrar(conn, p, pred, version, fuente)
+            estado = registro.registrar(conn, p, pred, version, fuente, ahora=ahora)
             estados[estado] = estados.get(estado, 0) + 1
 
         inc = None
@@ -448,8 +478,9 @@ def cmd_proximos(args) -> None:
             print(f"   * {aviso}")
 
     if conn is not None:
+        # Lo del modelo mostrado se confirma antes de ajustar las demas: si una
+        # configuracion congelada falla, no se pierde.
         conn.commit()
-        conn.close()
         etiquetas = {"registrada": "registradas",
                      "ya_existia": "ya estaban registradas con esta version (no se tocan)",
                      "fecha_pasada": "con fecha pasada y sin resultado cargado (no se registran)",
@@ -457,6 +488,18 @@ def cmd_proximos(args) -> None:
         print("\n  Registro de predicciones, version " + version)
         for clave, cantidad in estados.items():
             print(f"    {cantidad} {etiquetas[clave]}")
+        try:
+            for nombre, (version_congelada, config) in _versiones_congeladas().items():
+                if version_congelada == version:
+                    continue
+                estados = _registrar_congelada(conn, config, version_congelada, proximos,
+                                               partidos, ascendidos, ahora)
+                conn.commit()
+                print(f"\n  En paralelo, configuracion '{nombre}', version {version_congelada}")
+                for clave, cantidad in estados.items():
+                    print(f"    {cantidad} {etiquetas[clave]}")
+        finally:
+            conn.close()
 
     if jornada and not registrar:
         # Solo lectura: avisa si faltan partidos por registrar con este modelo.
@@ -465,10 +508,18 @@ def cmd_proximos(args) -> None:
         version_actual = registro.version_modelo(modelo, CORRECCION_ASCENSO)
         lectura = sqlite3.connect(f"{bd_local.DB_PATH.as_uri()}?mode=ro", uri=True)
         faltan = registro.sin_registrar(lectura, proximos, version_actual)
+        faltan_congeladas = {
+            nombre: len(registro.sin_registrar(lectura, proximos, version_congelada))
+            for nombre, (version_congelada, _) in _versiones_congeladas().items()
+            if version_congelada != version_actual}
         lectura.close()
         if faltan:
             print(f"\n  AVISO: {len(faltan)} de {len(proximos)} partidos de esta fecha no estan "
                   "registrados con la version actual. Usa --registrar.")
+        for nombre, cantidad in faltan_congeladas.items():
+            if cantidad:
+                print(f"\n  AVISO: {cantidad} de {len(proximos)} partidos de esta fecha no "
+                      f"estan registrados con la configuracion '{nombre}'. Usa --registrar.")
 
     print(f"\n  {con_cuotas} de {len(proximos)} partidos muestran la probabilidad de mercado")
     print("  directamente (fuente=mercado) -- el backtest mostro que predice mejor que")
@@ -501,6 +552,30 @@ def _parsear_opciones(pares: list[str] | None) -> dict:
         except (ValueError, SyntaxError):
             opciones[clave.strip()] = valor.strip()
     return opciones
+
+
+def _comparar_congeladas(por_config: dict[str, list[dict]]) -> None:
+    """Compara cada configuracion congelada con la actual, solo en los
+    partidos registrados con las dos (D-01 y D-05)."""
+    congeladas = {nombre: registro.configuracion(version)
+                  for nombre, (version, _) in _versiones_congeladas().items()}
+    actual = por_config.get(congeladas.pop("actual", ""), [])
+    for nombre, config in congeladas.items():
+        print()
+        print(BARRA)
+        print(f"Comparacion en vivo: '{nombre}' contra 'actual'")
+        try:
+            c = evaluacion.comparar(por_config.get(config, []), actual)
+        except ValueError:
+            print("  Todavia no hay partidos con resultado registrados con las dos.")
+            continue
+        print(f"  {c['n']} partidos comunes; diferencia negativa = mejor '{nombre}'")
+        for metrica in evaluacion.METRICAS:
+            media, bajo, alto = c[metrica]
+            print(f"    {metrica:<8} {media:+.4f}  IC 95% [{bajo:+.4f}, {alto:+.4f}]")
+        if c["n"] < registro.MINIMO_PARTIDOS_COMPARACION:
+            print(f"  AVISO: hacen falta {registro.MINIMO_PARTIDOS_COMPARACION} partidos comunes "
+                  "para decidir (D-01). Con menos, no se elige configuracion.")
 
 
 def cmd_evaluar(args) -> None:
@@ -547,7 +622,8 @@ def cmd_evaluar(args) -> None:
     versiones_por_config: dict[str, list[str]] = {}
     for version in por_version:
         versiones_por_config.setdefault(registro.configuracion(version), []).append(version)
-    for config, detalle in registro.detalle_por_configuracion(por_version).items():
+    por_config = registro.detalle_por_configuracion(por_version)
+    for config, detalle in por_config.items():
         versiones = versiones_por_config[config]
         print()
         print(BARRA)
@@ -561,6 +637,8 @@ def cmd_evaluar(args) -> None:
             print(f"{len(detalle)} partidos; una sola version: el informe es el de arriba.")
         print("\n  Por mes del partido:")
         print(evaluacion.texto_por_mes(detalle))
+    if args.version is None:
+        _comparar_congeladas(por_config)
     print()
 
 

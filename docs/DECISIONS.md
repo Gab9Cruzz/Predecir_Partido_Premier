@@ -136,5 +136,28 @@ migración es idempotente (solo si la columna no existe).
 
 ## D-05 — Registro en paralelo de configuraciones congeladas
 
-- Estado: **pendiente de redactar** en T-D1, solo si la Fase C deja una
-  candidata.
+- Estado: **aprobada** (2026-12-25): "Todo aprobado". Incluye la autorización
+  para registrar la candidata en los 10 partidos del 26 y 27 de diciembre.
+  T-C5 no cambió sus hiperparámetros.
+- Contexto: T-C2 dejó una candidata aceptada por D-01 (`peso_corto` = 0.5,
+  `xi_corto` = 0.006) que no se registra en vivo. D-01 (punto 5) pide al menos
+  100 partidos comunes, registrados antes de jugarse, para compararla con la
+  configuración actual. T-C5 puede cambiar sus hiperparámetros antes de
+  congelarla.
+
+**Propuesta.** `datos/configuraciones.json` guarda `actual` y `candidata`,
+congeladas por commit. Siempre que `proximos` registre (`--registrar`, o
+`--all` según D-02), guarda una fila por partido y configuración, cada una con
+su versión. Lo que se muestra en pantalla sigue saliendo de la configuración
+actual. `--no-registrar` y la excepción del árbol sucio valen para las dos.
+`evaluar` las compara en los partidos comunes y avisa si son menos de 100.
+
+**Alternativas.**
+1. Registrar la candidata solo con un flag nuevo: no cambia el comportamiento
+   actual, pero depende de acordarse de usarlo.
+2. Adoptar ya la candidata como configuración por defecto: más simple, pero
+   sin prueba limpia en vivo y con peor ECE 1X2 en el backtest (0.0091 contra
+   0.0063).
+
+**Riesgo.** El doble de filas por jornada y un ajuste más por ejecución.
+Registrar sigue siendo idempotente y nunca sobrescribe.

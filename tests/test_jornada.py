@@ -78,6 +78,8 @@ def entorno(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(predecir.bd_local, "DB_PATH", base)
     monkeypatch.setattr(predecir.bd_local, "cargar_proximos", lambda: list(proximos))
     monkeypatch.setattr(predecir.bd_local, "cargar_para_ajuste", lambda: list(historico))
+    # Aislado de las configuraciones congeladas del repo (D-05).
+    monkeypatch.setattr(registro, "RUTA_CONFIGURACIONES", tmp_path / "configuraciones.json")
     estado = {"sucio": False}
     monkeypatch.setattr(registro, "arbol_sucio", lambda: estado["sucio"])
 
@@ -154,3 +156,97 @@ def test_proximos_sin_jornada_no_cambia(entorno):
     salida = correr("proximos")
     assert contar() == 0 and "AVISO" not in salida
     assert predecir.construir_parser().parse_args(["proximos"]).registrar is None
+
+
+# ------------------------------------------- configuraciones en paralelo (D-05)
+
+import json  # noqa: E402
+
+from futbol.modelo.dixon_coles import DixonColes  # noqa: E402
+
+CONGELADAS = {"actual": {}, "candidata": {"peso_corto": 0.5, "xi_corto": 0.006}}
+
+
+@pytest.fixture
+def congeladas(entorno):
+    registro.RUTA_CONFIGURACIONES.write_text(json.dumps(CONGELADAS), encoding="utf-8")
+    return entorno
+
+
+def _filas():
+    with sqlite3.connect(predecir.bd_local.DB_PATH) as c:
+        return c.execute("SELECT partido_id, version_modelo, p_local, fecha_prediccion "
+                         "FROM predicciones ORDER BY id").fetchall()
+
+
+def test_registrar_guarda_una_fila_por_configuracion(congeladas):
+    correr, contar, _ = congeladas
+    salida = correr("--all", "--resumen")
+    filas = _filas()
+    assert len(filas) == 4 and "configuracion 'candidata'" in salida
+    configs = [registro.configuracion(f[1]) for f in filas]
+    assert ["peso_corto=0.5|xi_corto=0.006" in c for c in configs] == [False, False, True, True]
+    # Mismos partidos, mismo momento y probabilidades de modelos distintos.
+    assert [f[0] for f in filas[:2]] == [f[0] for f in filas[2:]]
+    assert len({f[3] for f in filas}) == 1
+    assert all(a[2] != b[2] for a, b in zip(filas[:2], filas[2:]))
+    # Repetir no duplica ni sobrescribe.
+    correr("--all", "--resumen")
+    assert _filas() == filas
+
+
+def test_la_candidata_no_cambia_la_tabla_mostrada(congeladas):
+    correr, _, _ = congeladas
+    con = correr("--all", "--resumen", "--no-registrar")
+    registro.RUTA_CONFIGURACIONES.unlink()
+    sin = correr("--all", "--resumen", "--no-registrar")
+    tabla = lambda texto: [x for x in texto.splitlines() if " vs " in x]  # noqa: E731
+    assert tabla(con) == tabla(sin) != []
+
+
+def test_no_registrar_y_arbol_sucio_valen_para_todas(congeladas):
+    correr, contar, estado = congeladas
+    salida = correr("--all", "--resumen", "--no-registrar")
+    assert contar() == 0 and "con la configuracion 'candidata'" in salida
+    estado["sucio"] = True
+    correr("--all", "--resumen")
+    assert contar() == 0
+
+
+def test_si_falla_la_candidata_no_se_pierde_la_actual(congeladas, monkeypatch):
+    correr, contar, _ = congeladas
+
+    def falla(*args, **kwargs):
+        raise RuntimeError("no converge")
+    monkeypatch.setattr(predecir, "_registrar_congelada", falla)
+    with pytest.raises(RuntimeError):
+        correr("--all", "--resumen")
+    assert contar() == 2
+
+
+def test_evaluar_compara_configuraciones_en_partidos_comunes(congeladas):
+    correr, _, _ = congeladas
+    correr("--all", "--resumen")
+    with sqlite3.connect(predecir.bd_local.DB_PATH) as c:
+        # Un partido con las dos; el otro, solo con la actual.
+        c.execute("DELETE FROM predicciones WHERE id = (SELECT MAX(id) FROM predicciones)")
+        c.execute("UPDATE partidos SET goles_local = 2, goles_visitante = 0")
+    salida = correr("evaluar")
+    assert "'candidata' contra 'actual'" in salida
+    assert "1 partidos comunes" in salida and "hacen falta 100 partidos comunes" in salida
+
+
+def test_configuraciones_mal_escritas_se_rechazan(tmp_path):
+    ruta = tmp_path / "c.json"
+    assert registro.cargar_configuraciones(ruta) == {}
+    ruta.write_text('{"candidata": {}}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        registro.cargar_configuraciones(ruta)
+
+
+def test_la_actual_del_repo_es_la_configuracion_por_defecto():
+    ruta = registro.RAIZ / "datos" / "configuraciones.json"
+    actual = registro.cargar_configuraciones(ruta)["actual"]
+    args = predecir.construir_parser().parse_args(["proximos"])
+    por_defecto = DixonColes(**predecir._config_modelo(args)).hiperparametros()
+    assert DixonColes(**actual).hiperparametros() == por_defecto

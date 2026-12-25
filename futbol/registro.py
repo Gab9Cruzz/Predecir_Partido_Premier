@@ -23,6 +23,7 @@ Reglas que hacen que el registro sea auditable
 from __future__ import annotations
 
 import csv
+import json
 import sqlite3
 import subprocess
 from datetime import date, datetime
@@ -33,6 +34,11 @@ from futbol.modelo.dixon_coles import DixonColes, Prediccion
 from futbol.modelo.mercado import probabilidades_implicitas
 
 RAIZ = Path(__file__).resolve().parents[1]
+
+# Configuraciones congeladas que se registran en paralelo (D-05).
+RUTA_CONFIGURACIONES = RAIZ / "datos" / "configuraciones.json"
+# D-01: con menos partidos comunes no se comparan configuraciones para decidir.
+MINIMO_PARTIDOS_COMPARACION = 100
 
 DDL_PREDICCIONES = """
 CREATE TABLE IF NOT EXISTS predicciones (
@@ -113,6 +119,20 @@ def version_modelo(modelo: DixonColes,
     if correccion_ascenso is not None:
         partes.append(f"ascenso={correccion_ascenso[0]}/{correccion_ascenso[1]}")
     return "|".join(partes)
+
+
+def cargar_configuraciones(ruta: Path | None = None) -> dict[str, dict]:
+    """Las configuraciones congeladas, nombre -> argumentos de DixonColes.
+    Sin archivo no hay ninguna: solo se registra el modelo de la CLI."""
+    ruta = ruta or RUTA_CONFIGURACIONES
+    if not ruta.exists():
+        return {}
+    configuraciones = json.loads(ruta.read_text(encoding="utf-8"))
+    if (not isinstance(configuraciones, dict) or "actual" not in configuraciones
+            or not all(isinstance(c, dict) for c in configuraciones.values())):
+        raise ValueError(f"{ruta} debe ser un objeto con la clave 'actual' y un objeto "
+                         "de argumentos por configuracion.")
+    return configuraciones
 
 
 # ------------------------------------------------------------------- escritura

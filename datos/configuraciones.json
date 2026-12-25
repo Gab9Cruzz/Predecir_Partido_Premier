@@ -1,0 +1,16 @@
+{
+  "actual": {
+    "xi": 0.0018,
+    "regularizacion": 0.5,
+    "regularizacion_estilo": 16.0,
+    "poisson_bivariado": true
+  },
+  "candidata": {
+    "xi": 0.0018,
+    "regularizacion": 0.5,
+    "regularizacion_estilo": 16.0,
+    "poisson_bivariado": true,
+    "peso_corto": 0.5,
+    "xi_corto": 0.006
+  }
+}
