@@ -192,7 +192,7 @@ predicciones          lo que el modelo y el mercado decían antes de cada partid
 | `cargar_datos.py` | descarga el histórico de football-data.co.uk (E0 + E1) y lo carga; se puede repetir sin duplicar. `--desde 2024` y `--ligas E1` acotan la carga |
 | `actualizar_resultados.py` | sincroniza la temporada en curso de las dos ligas (la deduce de la fecha) y los próximos partidos de Premier con sus cuotas: completa resultados pendientes y mueve los aplazados, sin duplicar |
 | `ingesta.py` | lo común a los dos anteriores: descarga, lectura del CSV, cuotas y escritura |
-| `equipos_premier.py` | catálogo de 44 equipos para normalizar nombres |
+| `equipos_premier.py` | catálogo de 45 equipos para normalizar nombres |
 
 Son lo único que se conecta a internet: `predecir.py` y `futbol/` solo leen la
 base. Si football-data.co.uk todavía no publicó una temporada, avisan en vez de

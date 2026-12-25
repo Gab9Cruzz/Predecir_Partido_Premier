@@ -91,6 +91,10 @@ python BD_SQLITE/actualizar_resultados.py # resultados nuevos + próximos partid
 | E0 Premier League | 9.980 | 26 de 380 partidos + 100 de 2026/27 |
 | E1 Championship | 14.532 | 26 de 552 partidos + 180 de 2026/27 |
 
+El 25-dic-2026, después de las actualizaciones de la temporada: 10.050 partidos
+de Premier (10 pendientes, los del 26 y 27 de diciembre) y 14.616 de
+Championship.
+
 Antes de esa carga faltaban **282 partidos** (45 de Premier 2003/04, 45 de
 Premier 2004/05, 32 de Championship 2002/03 y 160 de Championship 2004/05): sus
 filas traen comas de sobra y el lector anterior las descartaba sin avisar.
@@ -112,15 +116,25 @@ verificada la recarga.
 
 ## 6. La hoja de seguimiento manual
 
-`datos/seguimiento_predicciones.csv` son las 68 predicciones de 2026/27
-anotadas a mano del 28-ago al 8-nov-2026, con el resultado real. Respecto de la
-hoja original se corrigieron dos cosas:
+`datos/seguimiento_predicciones.csv` tiene dos bloques de 2026/27, separados
+por la fila "Nuevo Metodo":
 
-- **Coventry–Hull**: la hoja decía 1-0; ganó Hull 0-1 (así figura en
-  football-data.co.uk). Se corrigieron el marcador y el acierto 1X2.
-- **Man City–Coventry**: la probabilidad de "ambos marcan" no se anotó. Se dejó
-  vacía (no se reconstruye) y se vació también su "acierto", que la hoja daba
-  por bueno. Recalculada con el modelo de ese día era 52,4%.
+- **v1**: 68 predicciones anotadas a mano del 28-ago al 8-nov-2026. Están en la
+  base como `hoja-manual-v1`.
+- **v2**: 30 predicciones del 21-nov al 6-dic-2026, copiadas del registro
+  automático. No se importan, porque ya estaban en la base (D-03 de
+  [DECISIONS.md](DECISIONS.md)). 3 no tienen resultado en la hoja.
+
+La hoja es la versión que entregó el usuario el 5-dic-2026, sin retocar. Dos
+filas tienen datos que conviene conocer:
+
+- **Coventry–Hull**: la hoja dice 1-0, pero ganó Hull 0-1 (así figura en
+  football-data.co.uk). Manda la base: el importador avisa y no la cambia.
+- **Man City–Coventry**: la probabilidad de "ambos marcan" no se anotó. Queda
+  vacía (no se reconstruye). Recalculada con el modelo de ese día era 52,4%.
+
+La hoja ya no se rellena a mano: `predecir.py --all` registra cada jornada y
+`predecir.py evaluar --csv` la exporta con las mismas columnas.
 
 `Fecha registro` es el día en que se anotó la fila, no el del partido: en 10
 filas es uno o dos días posterior al partido. Las columnas de "acierto" de la

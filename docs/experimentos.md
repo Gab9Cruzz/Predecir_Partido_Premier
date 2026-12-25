@@ -5,6 +5,10 @@ deja una fila en esta tabla, se acepte o no.
 
 ## Protocolo
 
+Este es el protocolo de las filas 0 a 16. El hold-out ya se evaluó, el
+15-nov-2026. Las filas 18 a 23 usan el de origen móvil (D-01), descrito en
+"Fase C"; la 17 es un diagnóstico en vivo.
+
 - **Desarrollo**: se puntúan las temporadas hasta 2022/23. Todo lo que se prueba
   y se ajusta, se prueba y se ajusta acá.
 - **Hold-out**: 2023/24, 2024/25 y 2025/26. Se evalúa una sola vez, al final

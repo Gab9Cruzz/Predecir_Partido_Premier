@@ -5,6 +5,12 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Estado actual
 
+- **2026-12-25**: plan v2 **terminado** y en `main` (GitHub incluido) desde
+  `c38f452`. 198 pruebas pasan. La base tiene 123 predicciones, 103 con
+  resultado; las 20 pendientes son las de la actual y la candidata para el 26 y
+  27 de diciembre.
+- Modelo por defecto: sin cambios. Candidata en paralelo: ponderación temporal
+  mixta (`datos/configuraciones.json`).
 - **2026-12-05**: plan v2 redactado y **aprobado por el usuario**. El usuario
   entregó la hoja revisada; su análisis está en `PLAN_v2.md` §1.3 bis.
 - Decisiones: D-01, D-02, D-03 y D-04 aprobadas; D-05 aprobada el

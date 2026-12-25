@@ -1,5 +1,8 @@
 # Plan v2 — seguimiento en vivo, protocolo de origen móvil y experimentos del modelo
 
+**Estado: terminado el 2026-12-25.** Resultado de cada tarea en
+`docs/PROGRESS.md`; auditoría final en `docs/auditoria_v2.md`.
+
 Rama `mejoras-fable`. Nivel 3 (varios módulos, cambio de verosimilitud, datos
 reales de la base). Redactado el 2026-12-05 en la sesión de planificación; lo
 ejecuta otra sesión **sin el contexto de esta**. Todo lo necesario está en este
