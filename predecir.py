@@ -339,13 +339,12 @@ def _registrar_congelada(conn: sqlite3.Connection, config: dict, version: str,
     muestra nada: devuelve cuantos partidos quedaron en cada estado."""
     modelo = DixonColes(**config)
     modelo.ajustar(partidos)
-    temporada = _temporada_actual(partidos)
     estados: dict[str, int] = {}
     for p in proximos:
         try:
             pred = modelo.predecir(p.local, p.visitante, liga=LIGA_PREDICCION,
-                                   ajuste_local=_ajuste_ascenso(p.local, temporada, ascendidos),
-                                   ajuste_visitante=_ajuste_ascenso(p.visitante, temporada,
+                                   ajuste_local=_ajuste_ascenso(p.local, p.temporada, ascendidos),
+                                   ajuste_visitante=_ajuste_ascenso(p.visitante, p.temporada,
                                                                     ascendidos))
         except KeyError:
             continue    # sin historico: la tabla de `proximos` ya lo avisa
@@ -369,8 +368,11 @@ def cmd_proximos(args) -> None:
               "(sincroniza resultados Y proximos partidos).\n")
         return
 
-    modelo, partidos, ascendidos = _cargar_modelo(args)
-    temporada_actual = _temporada_actual(partidos)
+    modelo, partidos, _ = _cargar_modelo(args)
+    # Con el calendario pendiente: en la primera jornada de una temporada los
+    # recien ascendidos todavia no tienen partidos jugados en Premier.
+    ascendidos = mapa_ascendidos(partidos + proximos, liga=LIGA_PREDICCION,
+                                 liga_inferior=LIGA_INFERIOR)
     jornada = getattr(args, "jornada", False)
     pedido = getattr(args, "registrar", None)
     registrar, aviso_registro = registro.decidir_registro(
@@ -389,30 +391,43 @@ def cmd_proximos(args) -> None:
 
     avisos: list[str] = []
     incertidumbres: list = []
-    conn = version = None
-    if registrar:
-        conn = sqlite3.connect(bd_local.DB_PATH)
-        registro.asegurar_tabla(conn)
-        version = registro.version_modelo(modelo, CORRECCION_ASCENSO)
     ahora = datetime.now().replace(microsecond=0)
-    estados: dict[str, int] = {}
-
     sin_historico: list[str] = []
-    con_cuotas = 0
-    # Con --jornada (atajo --all) se muestra, despues de la tabla, el mismo
-    # detalle completo que `partido` para cada encuentro (salvo --resumen).
-    detalle_completo = getattr(args, "jornada", False) and not getattr(args, "resumen", False)
-    detalles: list[tuple] = []
+    predicciones: list[tuple] = []
     for p in proximos:
-        ajuste_local = _ajuste_ascenso(p.local, temporada_actual, ascendidos)
-        ajuste_visitante = _ajuste_ascenso(p.visitante, temporada_actual, ascendidos)
+        ajuste_local = _ajuste_ascenso(p.local, p.temporada, ascendidos)
+        ajuste_visitante = _ajuste_ascenso(p.visitante, p.temporada, ascendidos)
         try:
             pred = modelo.predecir(p.local, p.visitante, liga=LIGA_PREDICCION,
                                    ajuste_local=ajuste_local, ajuste_visitante=ajuste_visitante)
         except KeyError:
             sin_historico.append(f"{p.local} vs {p.visitante}")
             continue
+        predicciones.append((p, pred, ajuste_local, ajuste_visitante))
 
+    # Se registra antes de mostrar nada: un fallo al imprimir o al ajustar una
+    # configuracion congelada no pierde lo del modelo mostrado.
+    version = None
+    estados: dict[str, int] = {}
+    if registrar:
+        version = registro.version_modelo(modelo, CORRECCION_ASCENSO)
+        conn = sqlite3.connect(bd_local.DB_PATH)
+        try:
+            registro.asegurar_tabla(conn)
+            for p, pred, *_ in predicciones:
+                estado = registro.registrar(conn, p, pred, version,
+                                            "mercado" if p.tiene_cuotas else "modelo", ahora=ahora)
+                estados[estado] = estados.get(estado, 0) + 1
+            conn.commit()
+        finally:
+            conn.close()
+
+    con_cuotas = 0
+    # Con --jornada (atajo --all) se muestra, despues de la tabla, el mismo
+    # detalle completo que `partido` para cada encuentro (salvo --resumen).
+    detalle_completo = getattr(args, "jornada", False) and not getattr(args, "resumen", False)
+    detalles: list[tuple] = []
+    for p, pred, ajuste_local, ajuste_visitante in predicciones:
         # El backtest walk-forward mostro que la probabilidad implicita en
         # las cuotas de cierre predice mejor que el modelo en todo el rango
         # probado. Cuando hay cuotas, se muestran esas probabilidades
@@ -431,10 +446,6 @@ def cmd_proximos(args) -> None:
         else:
             probs = pred.probs
             fuente = "modelo"
-
-        if conn is not None:
-            estado = registro.registrar(conn, p, pred, version, fuente, ahora=ahora)
-            estados[estado] = estados.get(estado, 0) + 1
 
         inc = None
         if args.detalle:
@@ -477,10 +488,7 @@ def cmd_proximos(args) -> None:
         for aviso in avisos:
             print(f"   * {aviso}")
 
-    if conn is not None:
-        # Lo del modelo mostrado se confirma antes de ajustar las demas: si una
-        # configuracion congelada falla, no se pierde.
-        conn.commit()
+    if registrar:
         etiquetas = {"registrada": "registradas",
                      "ya_existia": "ya estaban registradas con esta version (no se tocan)",
                      "fecha_pasada": "con fecha pasada y sin resultado cargado (no se registran)",
@@ -488,6 +496,7 @@ def cmd_proximos(args) -> None:
         print("\n  Registro de predicciones, version " + version)
         for clave, cantidad in estados.items():
             print(f"    {cantidad} {etiquetas[clave]}")
+        conn = sqlite3.connect(bd_local.DB_PATH)
         try:
             for nombre, (version_congelada, config) in _versiones_congeladas().items():
                 if version_congelada == version:
@@ -554,21 +563,24 @@ def _parsear_opciones(pares: list[str] | None) -> dict:
     return opciones
 
 
-def _comparar_congeladas(por_config: dict[str, list[dict]]) -> None:
+def _comparar_congeladas(por_version: dict[str, list[dict]]) -> None:
     """Compara cada configuracion congelada con la actual, solo en los
-    partidos registrados con las dos (D-01 y D-05)."""
+    partidos registrados con las dos en la misma tanda (D-01 y D-05)."""
     congeladas = {nombre: registro.configuracion(version)
                   for nombre, (version, _) in _versiones_congeladas().items()}
-    actual = por_config.get(congeladas.pop("actual", ""), [])
+    actual = congeladas.pop("actual", "")
     for nombre, config in congeladas.items():
         print()
         print(BARRA)
         print(f"Comparacion en vivo: '{nombre}' contra 'actual'")
-        try:
-            c = evaluacion.comparar(por_config.get(config, []), actual)
-        except ValueError:
+        nuevas, viejas, descartados = registro.emparejar(por_version, config, actual)
+        if descartados:
+            print(f"  AVISO: {descartados} partidos no cuentan: las dos predicciones no se "
+                  "hicieron a la vez.")
+        if not nuevas:
             print("  Todavia no hay partidos con resultado registrados con las dos.")
             continue
+        c = evaluacion.comparar(nuevas, viejas)
         print(f"  {c['n']} partidos comunes; diferencia negativa = mejor '{nombre}'")
         for metrica in evaluacion.METRICAS:
             media, bajo, alto = c[metrica]
@@ -576,6 +588,8 @@ def _comparar_congeladas(por_config: dict[str, list[dict]]) -> None:
         if c["n"] < registro.MINIMO_PARTIDOS_COMPARACION:
             print(f"  AVISO: hacen falta {registro.MINIMO_PARTIDOS_COMPARACION} partidos comunes "
                   "para decidir (D-01). Con menos, no se elige configuracion.")
+        elif c["RPS"][1] <= 0 <= c["RPS"][2]:
+            print("  El intervalo del RPS cruza el cero: la diferencia no se distingue del ruido.")
 
 
 def cmd_evaluar(args) -> None:
@@ -638,7 +652,7 @@ def cmd_evaluar(args) -> None:
         print("\n  Por mes del partido:")
         print(evaluacion.texto_por_mes(detalle))
     if args.version is None:
-        _comparar_congeladas(por_config)
+        _comparar_congeladas(por_version)
     print()
 
 
@@ -784,7 +798,8 @@ def construir_parser() -> argparse.ArgumentParser:
                     help="solo partidos de esta fecha en adelante")
     sp.add_argument("--csv", metavar="RUTA",
                     help="ademas, escribe las predicciones (con o sin resultado) en un CSV "
-                         "con las columnas de la hoja de seguimiento")
+                         "con las columnas de la hoja de seguimiento, una fila por partido "
+                         "(sin las candidatas, salvo con --version)")
     sp.set_defaults(func=cmd_evaluar)
 
     sp = con_hiperparametros(sub.add_parser("backtest", help="valida el modelo contra el historico"))

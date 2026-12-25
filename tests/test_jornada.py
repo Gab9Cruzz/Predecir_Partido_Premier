@@ -250,3 +250,30 @@ def test_la_actual_del_repo_es_la_configuracion_por_defecto():
     args = predecir.construir_parser().parse_args(["proximos"])
     por_defecto = DixonColes(**predecir._config_modelo(args)).hiperparametros()
     assert DixonColes(**actual).hiperparametros() == por_defecto
+
+
+def test_un_fallo_al_mostrar_no_pierde_el_registro(congeladas, monkeypatch):
+    correr, contar, _ = congeladas
+
+    def falla(*args, **kwargs):
+        raise RuntimeError("fallo al calcular la incertidumbre")
+    monkeypatch.setattr(DixonColes, "incertidumbre", falla)
+    with pytest.raises(RuntimeError):
+        correr("--all", "--resumen", "--detalle")
+    assert contar() == 2
+
+
+def test_la_primera_jornada_corrige_a_los_ascendidos(monkeypatch, entorno):
+    """Sin partidos jugados de la temporada nueva, el calendario dice quien subio."""
+    correr, _, _ = entorno
+    historico = predecir.bd_local.cargar_para_ajuste()
+    ultima = max(p.temporada for p in historico)
+    nueva = "/".join(str(int(a) + 1) for a in ultima.split("/"))
+    superior = {p.local for p in historico if p.liga == "E0" and p.temporada == ultima}
+    sube = min({p.local for p in historico if p.liga == "E1" and p.temporada == ultima} - superior)
+    rival = min(superior)
+    partido = crear_partido(date.today() + timedelta(days=2), sube, rival, None, None,
+                            temporada=nueva)
+    monkeypatch.setattr(predecir.bd_local, "cargar_proximos", lambda: [partido])
+    salida = correr("--all", "--no-registrar")
+    assert f"correccion de recien ascendido aplicada a: {sube}" in salida

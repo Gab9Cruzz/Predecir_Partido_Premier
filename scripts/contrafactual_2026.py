@@ -43,7 +43,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "BD_SQLITE"))
 
-from futbol import evaluacion  # noqa: E402
+from futbol import evaluacion, registro  # noqa: E402
 from futbol.backtest import _fila_detalle  # noqa: E402
 from futbol.fuentes import bd_local  # noqa: E402
 from futbol.fuentes.base import Partido  # noqa: E402
@@ -236,7 +236,8 @@ def _coincidencia(registradas: list[dict], detalle: dict[str, list[dict]]) -> No
     automaticas contra la configuracion final; las de la hoja v1 contra la base."""
     print("\n=== Coincidencia con lo registrado (tolerancia 1 punto) ===")
     for etiqueta, condicion, config in (
-            ("automaticas vs final", lambda r: r["origen"] == "automatico", "final"),
+            ("automaticas vs final", lambda r: r["origen"] == "automatico"
+             and not registro.es_candidata(r["version"]), "final"),
             (f"{VERSION_V1} vs base", lambda r: r["version"] == VERSION_V1, "base")):
         regeneradas = {clave(f["fecha"], f["local"], f["visitante"]): f for f in detalle[config]}
         filas = [r for r in registradas if condicion(r)]

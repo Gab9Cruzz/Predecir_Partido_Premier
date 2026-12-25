@@ -308,3 +308,62 @@ def test_configuracion_ignora_commit_y_sucio():
     # Un partido repetido con dos commits cuenta una vez: la primera prediccion.
     assert [(f["local"], f["datos_hasta"]) for f in nuevas] == [
         ("A", "2026-11-20"), ("D", "2026-11-21"), ("C", "2026-11-27")]
+
+
+# -------------------------------------------------- hallazgos de docs/auditoria_v2.md
+
+CANDIDATA = {"peso_corto": 0.5, "xi_corto": 0.006}
+
+
+def _version(commit, **config):
+    hiper = DixonColes(**config).hiperparametros()
+    return "|".join([commit, *(f"{k}={v}" for k, v in hiper.items()), "ascenso=-0.043/-0.063"])
+
+
+def test_la_hoja_tiene_una_fila_por_partido_y_se_puede_reimportar(conn, modelo, tmp_path):
+    import importar_seguimiento as imp
+    partido = _partido_en_base(conn, date(2026, 11, 28), **CUOTAS)
+    pred = modelo.predecir("Sup0", "Sup1", liga="E0", estricto=True)
+    # La candidata primero, y la actual con dos commits.
+    for version, hora in ((_version("c1", **CANDIDATA), 9), (_version("c1"), 10), (_version("c0"), 11)):
+        assert registro.registrar(conn, partido, pred, version, "mercado",
+                                  ahora=HOY.replace(hour=hora)) == "registrada"
+    filas = registro.filas_hoja(conn)
+    assert [f["Versión"] for f in filas] == [_version("c1")]
+    ruta = tmp_path / "hoja.csv"
+    registro.guardar_hoja(filas, ruta)
+    leidas, avisos = imp.leer_hoja(ruta)
+    assert len(leidas) == 1 and avisos["conflictos"] == [] and avisos["duplicados"] == 0
+    # Con --version se puede pedir la candidata.
+    assert len(registro.filas_hoja(conn, version=_version("c1", **CANDIDATA))) == 1
+
+
+def test_es_candidata():
+    assert registro.es_candidata(_version("abc", **CANDIDATA))
+    assert not registro.es_candidata(_version("abc+sucio"))
+    assert not registro.es_candidata("hoja-manual-v1")
+
+
+def test_solo_se_emparejan_predicciones_de_la_misma_tanda():
+    def fila(local, momento, p):
+        return {"fecha": date(2027, 1, 9), "local": local, "visitante": "Z",
+                "datos_hasta": momento[:10], "registrada_en": momento, "p_local": p}
+    a, b = _version("c1"), _version("c1", **CANDIDATA)
+    por_version = {
+        a: [fila("A", "2027-01-02T10:00:00", 0.1), fila("B", "2027-01-02T10:00:00", 0.2)],
+        _version("c2"): [fila("A", "2027-01-08T10:00:00", 0.3)],
+        b: [fila("A", "2027-01-08T10:00:00", 0.4), fila("B", "2027-01-08T10:00:00", 0.5)],
+    }
+    nuevas, viejas, descartados = registro.emparejar(
+        por_version, registro.configuracion(b), registro.configuracion(a))
+    # A: la tanda comun es la del dia 8, no la primera de la actual. B: ninguna.
+    assert [(n["p_local"], v["p_local"]) for n, v in zip(nuevas, viejas)] == [(0.4, 0.3)]
+    assert descartados == 1
+
+
+def test_si_git_no_responde_el_arbol_cuenta_como_sucio(monkeypatch, tmp_path):
+    monkeypatch.setattr(registro, "_git", lambda *a: None)
+    monkeypatch.setattr(registro, "RAIZ", tmp_path)
+    assert registro.arbol_sucio() is False       # sin repositorio
+    (tmp_path / ".git").mkdir()
+    assert registro.arbol_sucio() is True

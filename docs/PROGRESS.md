@@ -7,8 +7,8 @@ Experimentos: [experimentos.md](experimentos.md).
 
 - **2026-12-05**: plan v2 redactado y **aprobado por el usuario**. El usuario
   entregó la hoja revisada; su análisis está en `PLAN_v2.md` §1.3 bis.
-- Decisiones: D-01, D-02, D-03 y D-04 aprobadas; D-05 se redacta en T-D1 si
-  hay candidata. D-03 aprobada y Coventry–Hull resuelto (0-1, la base)
+- Decisiones: D-01, D-02, D-03 y D-04 aprobadas; D-05 aprobada el
+  2026-12-25. Coventry–Hull resuelto (0-1, la base)
   el 2026-12-05.
 - Rama `mejoras-fable`. T-00 hecha: documentos de planificación commiteados.
 - Suite inicial: `python -m pytest -q` → **130 passed in 32.78s** (ejecutado el
@@ -16,7 +16,9 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-T-D3: auditoría final independiente.
+Plan v2 terminado. En cada jornada: `actualizar_resultados.py`, `--all` antes del
+primer partido y `evaluar` después. La candidata no se decide con menos de 100
+partidos comunes (D-01).
 
 ## Bloqueos
 
@@ -50,7 +52,7 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | T-C5 reajuste de xi y regularización | validado (sin cambios) | fila 23: no mejora a T-C2 |
 | T-D1 congelar y registrar en paralelo | validado | D-05 aprobada; candidata registrada desde el 26-dic |
 | T-D2 README §6–§7 | validado | |
-| T-D3 auditoría final | pendiente | |
+| T-D3 auditoría final | validado | 11 hallazgos: 8 corregidos, 3 aceptados como limitación |
 
 ## Registro
 
@@ -578,3 +580,15 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
   - Registro automático (configuración actual), 35 partidos: RPS 0.2314,
     mercado 0.2319, diferencia −0.0006 [−0.0137, +0.0113]; azar 0.2206;
     empates predichos 23.4%, reales 34.3%.
+
+### 2026-12-25 — T-D3: auditoría final y cierre
+
+- Un subagente sin contexto previo revisó `7a552a9..HEAD` en solo lectura:
+  0 hallazgos altos, 4 medios y 7 bajos. Informe y estado de cada uno en
+  [auditoria_v2.md](auditoria_v2.md).
+- Corregidos H-1, H-2, H-3, H-5, H-6, H-7, H-10 y H-11; aceptados como
+  limitación H-4, H-8 y H-9. 6 pruebas nuevas; suite `78 passed` + `120 passed`.
+- Comprobado sobre una copia de la base: las 20 predicciones del 26 y 27 de
+  diciembre se regeneran con diferencia 0, y `evaluar --csv` exporta 113 filas
+  que el importador lee sin avisos.
+- La base real no se escribió en esta tarea.

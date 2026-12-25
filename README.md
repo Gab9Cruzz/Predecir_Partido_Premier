@@ -109,7 +109,8 @@ modelo, RPS / LogLoss / Brier contra el mercado con intervalo de confianza, y
 la calibración. `--version` filtra una sola.
 
 `evaluar --csv hoja.csv --desde AAAA-MM-DD` exporta además las predicciones con
-las columnas de la hoja de seguimiento.
+las columnas de la hoja de seguimiento, una fila por partido (sin la candidata,
+que se pide con `--version`).
 
 Las 68 predicciones de 2026/27 que se anotaron a mano (primer bloque de
 `datos/seguimiento_predicciones.csv`) están importadas como versión
@@ -239,6 +240,7 @@ docs/
   datos.md                      origen y limitaciones de los datos
   plan.md                       primer plan de mejoras (cerrado)
   PLAN_v2.md, PROGRESS.md       segundo plan y registro de lo ejecutado
+  auditoria_v2.md               auditoría final del segundo plan y estado de los hallazgos
   DECISIONS.md                  decisiones de protocolo, esquema y CLI (D-01 a D-05)
 ```
 
@@ -335,7 +337,7 @@ distancia del hold-out es +0.0086 [+0.0054, +0.0118].*
   −0.0002 [−0.0008, +0.0005] en el hold-out. Los hiperparámetros se eligieron
   sobre las mismas temporadas en que se medían, así que era lo esperable.
 - **Calibración.** En desarrollo está bien calibrado (ECE 1X2 0.008; empate
-  predicho 24,5%, real 24,7%). En el hold-out subestima los goles (56,0% de más
+  predicho 24,2%, real 24,7%). En el hold-out subestima los goles (56,0% de más
   de 2.5 predicho contra 58,8% real; ambos marcan 54,5% contra 58,3%) y los
   empates (22,4% contra 24,5%), tanto el modelo base como el final.
 - **Mezclar el modelo con el mercado no ayuda**: el peso óptimo del modelo es
@@ -364,7 +366,10 @@ hold-out, que ya se habían mirado, así que **no es una prueba limpia**.
 - **Tampoco le gana al mercado**: queda a +0.0044 [+0.0027, +0.0061] de la cuota
   pre-partido.
 - **La prueba limpia es 2026/27 en vivo**, con la candidata congelada desde el
-  2026-12-25 y al menos 100 partidos comunes antes de decidir.
+  2026-12-25 y al menos 100 partidos comunes antes de decidir. Ese mínimo no
+  garantiza una respuesta: para una diferencia tan pequeña harían falta unos
+  1.280 partidos ([docs/auditoria_v2.md](docs/auditoria_v2.md)), así que lo más
+  probable es que esta temporada no la resuelva.
 
 ### En vivo, 2026/27 (resultados hasta el 21 de diciembre de 2026)
 

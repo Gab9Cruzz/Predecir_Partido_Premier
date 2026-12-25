@@ -274,6 +274,7 @@ def auditar_transcripcion(filas: list[dict], conn: sqlite3.Connection,
         automaticas = [] if encontrado is None else conn.execute(
             f"""SELECT version_modelo, marcador_top, {columnas} FROM predicciones
                 WHERE partido_id = ? AND origen = 'automatico'""", (encontrado[0],)).fetchall()
+        automaticas = [a for a in automaticas if not registro.es_candidata(a[0])]
         if not automaticas:
             auditoria["sin_automatica"].append(nombre)
             continue

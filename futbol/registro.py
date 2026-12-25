@@ -39,6 +39,10 @@ RAIZ = Path(__file__).resolve().parents[1]
 RUTA_CONFIGURACIONES = RAIZ / "datos" / "configuraciones.json"
 # D-01: con menos partidos comunes no se comparan configuraciones para decidir.
 MINIMO_PARTIDOS_COMPARACION = 100
+# Las 10 predicciones de la candidata del 2026-12-25 se registraron 66 minutos
+# despues que las de la actual, con los mismos datos (H-2 de
+# docs/auditoria_v2.md: se regeneran con diferencia 0). Son la misma tanda.
+MISMA_TANDA = {"2026-12-25T11:38:21": "2026-12-25T10:32:00"}
 
 DDL_PREDICCIONES = """
 CREATE TABLE IF NOT EXISTS predicciones (
@@ -103,8 +107,12 @@ def _git(*argumentos: str) -> str | None:
 
 def arbol_sucio() -> bool:
     """True si el arbol de git tiene cambios sin commitear en archivos
-    rastreados (la version del modelo llevaria '+sucio')."""
-    return bool(_git("status", "--porcelain", "--untracked-files=no"))
+    rastreados (la version del modelo llevaria '+sucio'). Si hay repositorio
+    pero git no responde, tambien: no se puede asegurar que este limpio."""
+    estado = _git("status", "--porcelain", "--untracked-files=no")
+    if estado is None:
+        return (RAIZ / ".git").exists()
+    return bool(estado)
 
 
 def version_modelo(modelo: DixonColes,
@@ -133,6 +141,14 @@ def cargar_configuraciones(ruta: Path | None = None) -> dict[str, dict]:
         raise ValueError(f"{ruta} debe ser un objeto con la clave 'actual' y un objeto "
                          "de argumentos por configuracion.")
     return configuraciones
+
+
+def es_candidata(version: str) -> bool:
+    """True si la version es de una configuracion congelada distinta de la
+    actual: se registra en paralelo, pero no es lo que muestra `proximos`."""
+    candidatas = {"|".join(f"{k}={v}" for k, v in DixonColes(**config).hiperparametros().items())
+                  for nombre, config in cargar_configuraciones().items() if nombre != "actual"}
+    return configuracion(version).split("|ascenso=")[0] in candidatas
 
 
 # ------------------------------------------------------------------- escritura
@@ -269,7 +285,7 @@ def detalle_por_version(conn: sqlite3.Connection,
             "fecha": date.fromisoformat(fecha), "temporada": temporada,
             "local": local, "visitante": visitante,
             "goles_local": gl, "goles_visitante": gv,
-            "datos_hasta": fecha_pred[:10], "xg_local": xl, "xg_visitante": xv,
+            "datos_hasta": fecha_pred[:10], "registrada_en": fecha_pred, "xg_local": xl, "xg_visitante": xv,
             "p_local": pl, "p_empate": pe, "p_visitante": pv,
             "p_mas_15": o15, "p_mas_25": o25, "p_mas_35": o35,
             "p_ambos_marcan": btts, "p_local_menos_15": ah, "marcador_top": top,
@@ -294,15 +310,44 @@ def detalle_por_configuracion(por_version: dict[str, list[dict]]) -> dict[str, l
     """Junta el detalle de las versiones con la misma configuracion. Si un
     partido quedo registrado con dos commits de la misma configuracion, se
     conserva la primera prediccion (la de datos mas antiguos)."""
+    def momento(fila: dict) -> str:
+        return fila.get("registrada_en", fila["datos_hasta"])
+
     salida: dict[str, dict[tuple, dict]] = {}
     for version, detalle in por_version.items():
         filas = salida.setdefault(configuracion(version), {})
         for fila in detalle:
             clave = (str(fila["fecha"]), fila["local"], fila["visitante"])
-            if clave not in filas or fila["datos_hasta"] < filas[clave]["datos_hasta"]:
+            if clave not in filas or momento(fila) < momento(filas[clave]):
                 filas[clave] = fila
     return {config: sorted(filas.values(), key=lambda f: (str(f["fecha"]), f["local"]))
             for config, filas in salida.items()}
+
+
+def emparejar(por_version: dict[str, list[dict]], config_a: str,
+              config_b: str) -> tuple[list[dict], list[dict], int]:
+    """Las predicciones de dos configuraciones hechas en la misma tanda (mismo
+    momento, luego mismos datos), una pareja por partido: la primera tanda que
+    tenga las dos. El tercer valor cuenta los partidos registrados con las dos
+    pero nunca a la vez: compararlos daria ventaja a la mas tardia."""
+    tandas: dict[str, dict[tuple, dict[str, dict]]] = {config_a: {}, config_b: {}}
+    for version, detalle in por_version.items():
+        config = configuracion(version)
+        if config not in tandas:
+            continue
+        for fila in detalle:
+            clave = (str(fila["fecha"]), fila["local"], fila["visitante"])
+            momento = MISMA_TANDA.get(fila["registrada_en"], fila["registrada_en"])
+            tandas[config].setdefault(clave, {}).setdefault(momento, fila)
+    a, b, descartados = [], [], 0
+    for clave in sorted(tandas[config_a].keys() & tandas[config_b].keys()):
+        comunes = tandas[config_a][clave].keys() & tandas[config_b][clave].keys()
+        if not comunes:
+            descartados += 1
+            continue
+        a.append(tandas[config_a][clave][min(comunes)])
+        b.append(tandas[config_b][clave][min(comunes)])
+    return a, b, descartados
 
 
 # ------------------------------------------------------------------- la hoja
@@ -337,10 +382,13 @@ def _si_no(valor: bool) -> str:
 
 def filas_hoja(conn: sqlite3.Connection, desde: date | None = None,
                version: str | None = None) -> list[dict[str, str]]:
-    """Las predicciones registradas en el formato de la hoja manual, una fila
-    por prediccion, con o sin resultado (sin resultado, esas columnas quedan
-    vacias). `desde` filtra por fecha del partido (>=) y `version` por la
-    version exacta del modelo.
+    """Las predicciones registradas en el formato de la hoja manual, con o sin
+    resultado (sin resultado, esas columnas quedan vacias). `desde` filtra por
+    fecha del partido (>=) y `version` por la version exacta del modelo.
+
+    Una fila por partido, que es lo que lee el importador: sin `version` no
+    salen las candidatas (D-05) y, si un partido se registro con varios
+    commits, sale la primera prediccion.
 
     Si la prediccion no guardo las cuotas del momento, se usan las 1x2
     pre-partido de la base y la columna 'Cuotas de la base' dice 'Sí'."""
@@ -366,7 +414,14 @@ def filas_hoja(conn: sqlite3.Connection, desde: date | None = None,
             JOIN equipos ev ON ev.id = p.equipo_visitante_id
             LEFT JOIN cuotas_cierre c ON c.partido_id = p.id AND c.mercado = '1x2'
             {donde}
-            ORDER BY p.fecha, p.id, r.version_modelo""", parametros)
+            ORDER BY p.fecha, p.id, r.fecha_prediccion, r.id""", parametros).fetchall()
+    if version is None:
+        candidatas = {v for v in {fila[4] for fila in consulta} if es_candidata(v)}
+        primeras: dict[tuple, tuple] = {}
+        for fila in consulta:
+            if fila[4] not in candidatas:
+                primeras.setdefault(fila[1:4], fila)
+        consulta = list(primeras.values())
 
     salida = []
     for (fecha_pred, fecha, local, visitante, ver, xl, xv, top, p_top, pl, pe, pv,

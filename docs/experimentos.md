@@ -586,6 +586,11 @@ procedimiento − actual en el agregado entero por debajo de cero. Cribado con
 reajuste cada 28 días; confirmación con 7. Script: `scripts/origen_movil.py`
 (caché en `resultados/origen_movil/`).
 
+Limitación (H-9 de `docs/auditoria_v2.md`): `CORRECCION_ASCENSO` se estimó con
+2001–2026 y se aplica a todas las temporadas, así que no cumple a la letra la
+regla de cero fuga. Es la misma para todos los candidatos, y quitarla mueve el
+RPS 0.00016 (fila 12): no cambia ninguna decisión.
+
 ### Línea base (fila 18)
 
 `python scripts/origen_movil.py --experimento linea-base --candidato actual: --refit 7 --procesos 4`
@@ -858,3 +863,13 @@ sean los de la fila 20.
   temporadas hasta 2025/26, así que en esta corrida esa parte no se eligió
   solo con el pasado de cada temporada. La estimación limpia es la de la
   fila 20, que sí los elige temporada a temporada.
+
+## Cifras de desarrollo citadas en el README
+
+Recalculadas el 2026-12-25 sobre `resultados/combinada.csv` (configuración
+final, 8.318 partidos):
+
+- Empates: predicho 24,2%, real 24,7% (diferencia +0.0050 [−0.0039, +0.0140]).
+- Cuando modelo y mercado pre-partido discrepan 10 puntos o más (924 partidos),
+  el mercado tiene mejor RPS en el 61% (60,6%); con 15 o más (188), en el 62%
+  (62,2%).

@@ -313,7 +313,7 @@ de T-C3.
 - Criterio de terminado: las cuatro comprobaciones dan lo esperado y el commit
   existe (`git log -1 --stat` muestra solo los tres archivos de `docs/`). Si
   falta alguna precondición: **detenerse y avisar** (no se sigue).
-- Estado: pendiente
+- Estado: validado
 
 ### Fase A — Diagnóstico de los partidos en vivo (sin cambiar el modelo)
 
@@ -387,7 +387,7 @@ de T-C3.
   `leer_hoja` sobre la hoja real (solo lectura) da exactamente: 68 filas v1,
   30 v2, separador detectado, 0 duplicados, 0 conflictos, 0 errores de formato,
   0 `1x2_incoherente`.
-- Estado: pendiente
+- Estado: validado
 
 ### T-A2: Importación a la base real y evaluación por versión  ⚠ requiere autorización
 - Objetivo: tener en la base las dos versiones de la hoja y medir cada una
@@ -436,7 +436,7 @@ de T-C3.
   (fecha y texto); las filas automáticas siguen siendo 30 con los mismos
   `id`; el total de filas nuevas es el esperado; `evaluar` muestra un bloque por
   versión con su comparación contra el mercado.
-- Estado: pendiente
+- Estado: validado
 
 ### T-A3: Contrafactual walk-forward de 2026/27
 - Objetivo: separar el efecto del cambio de modelo del de la muestra.
@@ -480,7 +480,7 @@ de T-C3.
   la base real y produce las tres tablas; en la configuración final, la
   diferencia máxima con las 30 filas `5a937c3…` es ≤ 1 punto o cada excepción
   está listada y explicada.
-- Estado: pendiente
+- Estado: validado
 
 ### T-A4: Veredicto sobre H1
 - Objetivo: decir, con números, si el empeoramiento viene del modelo, de la
@@ -504,7 +504,7 @@ de T-C3.
   del texto aparece en una salida pegada en `docs/PROGRESS.md`).
 - Criterio de terminado: la sección existe, cada número tiene su fuente y la
   conclusión aplica literalmente las reglas de arriba.
-- Estado: pendiente
+- Estado: validado
 
 **Fin de la Fase A → resumen de §11 y esperar conformidad.**
 
@@ -547,7 +547,7 @@ de T-C3.
   avisos); suite completa; ejecución real contra la base (solo lectura).
 - Criterio de terminado: las cinco pruebas pasan, la suite pasa y la ejecución
   real produce un CSV que `leer_hoja` lee con 0 avisos.
-- Estado: pendiente
+- Estado: validado
 
 ### T-B2: Aviso en `--all` de partidos sin registrar (y D-02)
 - Objetivo: que no se pueda olvidar registrar una jornada.
@@ -569,7 +569,7 @@ de T-C3.
   suite completa.
 - Criterio de terminado: las pruebas pasan y la decisión D-02 está en estado
   "aprobada" o "rechazada" en `docs/DECISIONS.md`.
-- Estado: pendiente
+- Estado: validado
 
 ### T-B3: `evaluar` por bloque de fechas, por versión y por configuración; calibración de empates y goles
 - Objetivo: leer el seguimiento como lo leería el protocolo.
@@ -594,7 +594,7 @@ de T-C3.
   sin cambios; suite completa; ejecución real.
 - Criterio de terminado: pruebas nuevas y existentes pasan; la salida real
   incluye las tres secciones.
-- Estado: pendiente
+- Estado: validado
 
 **Fin de la Fase B → resumen de §11 y esperar conformidad.**
 
@@ -876,7 +876,7 @@ externos.
 - Validación: el informe existe y cada hallazgo tiene estado (corregido /
   aceptado como limitación).
 - Criterio de terminado: 0 hallazgos sin estado.
-- Estado: pendiente
+- Estado: validado
 
 ---
 
