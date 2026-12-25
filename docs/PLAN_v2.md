@@ -822,7 +822,7 @@ Reglas comunes a T-C1…T-C5:
 - Verosimilitud / gradiente / límites: sin cambios estructurales.
 - Validación: suite; corrida de origen móvil.
 - Criterio de terminado: fila en `docs/experimentos.md` con la decisión.
-- Estado: pendiente
+- Estado: validado (sin cambios, fila 23)
 
 **Fin de la Fase C → resumen de §11 y esperar conformidad.** Si ningún
 experimento se acepta, el resumen lo dice así, con la brecha medida contra el

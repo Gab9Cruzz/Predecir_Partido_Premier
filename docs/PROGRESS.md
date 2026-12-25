@@ -16,9 +16,8 @@ Experimentos: [experimentos.md](experimentos.md).
 
 ## Siguiente paso
 
-T-C5: reajuste de `xi` y de la fuerza sobre la ponderación mixta aceptada
-(se ejecuta: T-C2 se aceptó). Al terminar, resumen de la Fase C y esperar
-conformidad.
+T-D1: congelar la candidata y registrarla en paralelo (D-05 aprobada el
+2026-12-25).
 
 ## Bloqueos
 
@@ -49,7 +48,7 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 | T-C2 ponderación mixta | validado (aceptado por D-01) | fila 20; opción inactiva por defecto |
 | T-C3 empate reciente | no ejecutada por condición | fila 21: sesgo positivo en 3 de 7, IC agrupado cruza el 0 |
 | T-C4 descanso | validado (rechazado por D-01) | fila 22; código en `rechazado/exp22-descanso` |
-| T-C5 reajuste de xi y regularización | pendiente | condicional |
+| T-C5 reajuste de xi y regularización | validado (sin cambios) | fila 23: no mejora a T-C2 |
 | T-D1 congelar y registrar en paralelo | pendiente | D-05 |
 | T-D2 README §6–§7 | pendiente | |
 | T-D3 auditoría final | pendiente | |
@@ -538,3 +537,16 @@ Paso 0 (actualizado el 2026-12-05; el usuario pidió "Completa todo"):
 - Decisión (D-01): **rechazado**. Código en `rechazado/exp22-descanso`
   (cd45406); en `mejoras-fable` nunca entró. Suite al volver:
   `185 passed in 25.43s`.
+
+### 2026-12-25 — T-C5: reajuste de `xi` y de la fuerza (sin cambios)
+
+- Histórico hasta 2025/26 (partidos y cuotas) idéntico en la base actual y en la
+  copia del 2026-12-06 (85.259 filas comparadas): se corrió sobre la copia para
+  reutilizar la caché de T-C2. La base real no se tocó.
+- `--refit 28` (6.3 min): procedimiento − actual −0.0002 [−0.0005, +0.0001].
+  `--refit 7` (23.9 min): −0.0005 [−0.0009, −0.0001].
+- Contra el procedimiento de T-C2 (reajuste 7): +0.00005 [−0.00011, +0.00020].
+  Para 2026/27 elige `xi` 0.0018 y fuerza 0.5, los de T-C2.
+- Decisión: sin cambios. Candidata de la Fase C: `peso_corto` 0.5, `xi_corto`
+  0.006. Conformidad del usuario para seguir con la Fase D y con D-05: "Todo
+  aprobado" (2026-12-25).

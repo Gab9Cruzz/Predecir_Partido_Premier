@@ -58,6 +58,7 @@ probabilidades 1X2 juntas.
 | 20 | **Ponderación temporal mixta**: `peso_corto` ∈ {0.1, 0.25, 0.5} × `xi_corto` ∈ {0.006, 0.012, 0.025} (origen móvil) | 3.040 | 0.2009 (reajuste 7) / 0.2018 (reajuste 28) | procedimiento − actual: −0.0006 [−0.0010, −0.0002] (7); −0.0003 [−0.0006, +0.0000] (28) | — | 0.0091 | **aceptado** | Mejora en los dos subtotales (2018/19–2022/23 −0.0005, 2023/24–2025/26 −0.0007). Para 2026/27 elegiría `peso_corto` 0.5 y `xi_corto` 0.006, en el borde de la rejilla. Sube el ECE 1X2 (0.0063 → 0.0091) |
 | 21 | Empate reciente (diagonal inflada con θ ponderado en el tiempo) | — | — | — | — | — | **no ejecutado por condición** | Sesgo de empates de la línea base positivo en 3 de 7 temporadas (pedía ≥ 6) y agrupado +0.0077 [−0.0086, +0.0235] (pedía IC > 0) |
 | 22 | Descanso entre partidos de liga: β·(z_local − z_visitante), ridge ∈ {1, 10, 100} (origen móvil) | 3.040 | 0.2015 (reajuste 7) / 0.2021 (reajuste 28) | procedimiento − actual: +0.0000 [+0.0000, +0.0000] (7 y 28) | — | 0.0063 | **rechazado** | El procedimiento elige `actual` en las 8 temporadas. β estimado con todos los datos ≈ −0.09 (signo contrario al esperado). Código en `rechazado/exp22-descanso` |
+| 23 | Reajuste de `xi` ∈ {0.0014, 0.0018, 0.0025} × fuerza ∈ {0.25, 0.5, 1} sobre la ponderación mixta de la fila 20 (origen móvil) | 3.040 | 0.2010 (reajuste 7) / 0.2019 (reajuste 28) | procedimiento − actual: −0.0005 [−0.0009, −0.0001] (7); −0.0002 [−0.0005, +0.0001] (28). Contra el procedimiento de la fila 20: +0.00005 [−0.00011, +0.00020] (7) | — | 0.0099 | **sin cambios** | No mejora a la fila 20 y para 2026/27 elige sus mismos hiperparámetros (`xi` 0.0018, fuerza 0.5) |
 
 ## Línea base en detalle (fila 1)
 
@@ -802,3 +803,58 @@ con `--refit 28` (4.1 min) y `--refit 7` (10.3 min), 4 procesos.
   patrón de "mejora solo reciente" que D-01 no permite adoptar; y el signo de
   β apunta a un confusor (calendario de copas y Europa que la base no tiene)
   más que a un efecto del descanso.
+
+### Reajuste de `xi` y de la fuerza (fila 23, T-C5) — sin cambios
+
+Rejilla `xi` ∈ {0.0014, 0.0018, 0.0025} × `regularizacion` ∈ {0.25, 0.5, 1} con
+estilo 16, `peso_corto` = 0.5 y `xi_corto` = 0.006 fijos, más la configuración
+actual: 10 candidatos. `scripts/origen_movil.py --experimento reajuste` con
+`--refit 28` (6.3 min, con 5 corridas en caché) y `--refit 7` (23.9 min, con
+2), 4 procesos, sobre la copia de la base del 2026-12-06 para que los datos
+sean los de la fila 20.
+
+| temporada | RPS proc. (7) | RPS actual (7) | elegido (7) | elegido (28) |
+|---|---|---|---|---|
+| 2018/19 | 0.1867 | 0.1865 | xi0.0014_f0.5 | xi0.0014_f0.5 |
+| 2019/20 | 0.1992 | 0.1993 | xi0.0014_f0.5 | xi0.0014_f0.5 |
+| 2020/21 | 0.2167 | 0.2175 | xi0.0018_f0.5 | xi0.0014_f0.5 |
+| 2021/22 | 0.1925 | 0.1921 | xi0.0018_f0.5 | xi0.0018_f0.5 |
+| 2022/23 | 0.2069 | 0.2088 | xi0.0018_f0.25 | xi0.0014_f0.25 |
+| 2023/24 | 0.1887 | 0.1882 | xi0.0018_f0.5 | xi0.0018_f0.5 |
+| 2024/25 | 0.2042 | 0.2056 | xi0.0018_f0.5 | xi0.0018_f0.25 |
+| 2025/26 | 0.2131 | 0.2139 | xi0.0018_f0.25 | xi0.0018_f0.25 |
+| **agregado** | **0.2010** | 0.2015 | | |
+
+- Procedimiento − actual (7): −0.0005 [−0.0009, −0.0001]; subtotales
+  2018/19–2022/23 −0.0005 [−0.0009, −0.0000] y 2023/24–2025/26 −0.0006
+  [−0.0013, +0.0001]. Con reajuste 28: −0.0002 [−0.0005, +0.0001].
+- Contra el mercado (7): pre-partido +0.0044 [+0.0027, +0.0061]; cierre
+  +0.0056 [+0.0037, +0.0075].
+- ECE (7): 1X2 0.0099, +2.5 0.0161, ambos marcan 0.0180.
+- Contra la fila 20, criterio fijado antes de ver los resultados (sustituirla
+  solo si el IC queda entero por debajo de cero): +0.00005 [−0.00011,
+  +0.00020] con reajuste 7 y +0.00007 [−0.00006, +0.00020] con 28.
+- RPS medio de cada candidato por tramo (reajuste 7):
+
+  | candidato | 2002/03–2017/18 | 2018/19–2025/26 | 2023/24–2025/26 |
+  |---|---|---|---|
+  | actual | 0.19578 | 0.20151 | 0.20259 |
+  | xi0.0014_f0.25 | 0.19570 | 0.20130 | 0.20252 |
+  | xi0.0014_f0.5 | 0.19568 | 0.20130 | 0.20254 |
+  | xi0.0014_f1 | 0.19570 | 0.20135 | 0.20261 |
+  | xi0.0018_f0.25 | 0.19573 | 0.20084 | 0.20183 |
+  | xi0.0018_f0.5 | 0.19570 | 0.20086 | 0.20188 |
+  | xi0.0018_f1 | 0.19573 | 0.20095 | 0.20204 |
+  | xi0.0025_f0.25 | 0.19602 | 0.20060 | 0.20142 |
+  | xi0.0025_f0.5 | 0.19598 | 0.20065 | 0.20154 |
+  | xi0.0025_f1 | 0.19603 | 0.20085 | 0.20187 |
+
+- Decisión: **sin cambios**. Toda la mejora sobre la configuración actual es la
+  de la fila 20; reajustar no añade nada, y el procedimiento elige para
+  2026/27 los hiperparámetros que ya tenía. `xi` = 0.0025 es mejor en lo
+  reciente y peor en 2002/03–2017/18: adoptarlo sería elegir mirando lo
+  reciente, que D-01 no permite.
+- Limitación: `peso_corto` y `xi_corto` se fijaron en lo elegido con todas las
+  temporadas hasta 2025/26, así que en esta corrida esa parte no se eligió
+  solo con el pasado de cada temporada. La estimación limpia es la de la
+  fila 20, que sí los elige temporada a temporada.
